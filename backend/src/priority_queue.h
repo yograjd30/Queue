@@ -27,6 +27,8 @@ typedef struct {
     /* Instrumentation for live DSA visualizer */
     char last_op[16];
     int last_affected_idx;
+    uint32_t last_swaps;
+    uint32_t last_comparisons;
 } PriorityQueue;
 
 /* Initialize min-heap with initial capacity. Time: O(1) */
@@ -52,6 +54,9 @@ bool pq_update_eta(PriorityQueue *pq, uint32_t vehicle_id, float new_eta);
 
 /* Remove a specific vehicle by id and restore heap property. Time: O(n) */
 bool pq_remove_by_id(PriorityQueue *pq, uint32_t vehicle_id, Vehicle *out);
+
+/* Rebuild min-heap bottom-up using Floyd's algorithm. Time: O(n) */
+void pq_heapify(PriorityQueue *pq);
 
 /* Apply aging: entries waiting >= age_threshold get effective_priority reduced by boost_amount (min 0). Re-heapifies bottom-up. Time: O(n) */
 int pq_apply_aging(PriorityQueue *pq, uint32_t current_tick, uint32_t age_threshold, int boost_amount);

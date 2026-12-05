@@ -174,6 +174,25 @@ static void test_priority_queue(void) {
     assert(pq_size(&pq) == 1);
     assert(pq_peek(&pq, &out) && out.id == 10);
 
+    /* Test pq_heapify after mutating ETAs directly */
+    pq_clear(&pq);
+    assert(pq_push(&pq, make_vehicle(20, VEH_AMBULANCE, 1, 20.0f)));
+    assert(pq_push(&pq, make_vehicle(21, VEH_AMBULANCE, 2, 10.0f)));
+    assert(pq_push(&pq, make_vehicle(22, VEH_AMBULANCE, 3, 5.0f)));
+    assert(pq_push(&pq, make_vehicle(23, VEH_FIRE_TRUCK, 4, 2.0f)));
+
+    /* Mutate ETAs out of order so id=20 becomes smallest ETA among ambulances */
+    for (size_t i = 0; i < pq.size; i++) {
+        if (pq.items[i].vehicle.id == 20) pq.items[i].vehicle.eta_ticks = 1.0f;
+        if (pq.items[i].vehicle.id == 22) pq.items[i].vehicle.eta_ticks = 30.0f;
+    }
+    pq_heapify(&pq);
+    assert(strcmp(pq.last_op, "reorder") == 0);
+    assert(pq_pop(&pq, &out) && out.id == 20);
+    assert(pq_pop(&pq, &out) && out.id == 21);
+    assert(pq_pop(&pq, &out) && out.id == 22);
+    assert(pq_pop(&pq, &out) && out.id == 23);
+
     pq_destroy(&pq);
     printf("  Priority Queue passed!\n");
 }

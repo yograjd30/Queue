@@ -78,7 +78,8 @@ static void append_metrics_obj(JsonBuf *jb, const SimMetrics *m) {
         "{\"totalSpawned\":%lu,\"totalCleared\":%lu,\"avgWaitSec\":%.3f,"
         "\"maxQueueLength\":%lu,\"emergencyCleared\":%lu,"
         "\"avgEmergencyResponseSec\":%.3f,\"preemptionCount\":%lu,"
-        "\"starvationEvents\":%lu,\"throughputPerMin\":%.2f}",
+        "\"starvationEvents\":%lu,\"spillbackEvents\":%lu,\"disruptedVehicles\":%lu,"
+        "\"throughputPerMin\":%.2f}",
         (unsigned long)m->total_spawned,
         (unsigned long)m->total_cleared,
         m->avg_wait_sec,
@@ -87,6 +88,8 @@ static void append_metrics_obj(JsonBuf *jb, const SimMetrics *m) {
         m->avg_emergency_response_sec,
         (unsigned long)m->preemption_count,
         (unsigned long)m->starvation_events,
+        (unsigned long)m->spillback_events,
+        (unsigned long)m->disrupted_vehicles,
         m->throughput_per_min);
 }
 
@@ -152,7 +155,9 @@ char *json_serialize_state(const Simulation *sim) {
             "\"id\":%d,\"currentPhase\":\"%s\",\"phaseElapsedTicks\":%lu,"
             "\"phaseTargetTicks\":%lu,\"allRedRemaining\":%lu,"
             "\"preemptActive\":%s,\"preemptLane\":\"%s\",\"preemptEmergencyId\":%lu,"
-            "\"recoveryRemaining\":%lu,\"lastQueueOp\":\"%s\",\"lastQueueLane\":%d,",
+            "\"recoveryRemaining\":%lu,\"laneCapacity\":%d,"
+            "\"laneFull\":{\"N\":%s,\"E\":%s,\"S\":%s,\"W\":%s},"
+            "\"lastQueueOp\":\"%s\",\"lastQueueLane\":%d,\"decision\":",
             inter->id,
             phase_str(inter->current_phase),
             (unsigned long)inter->phase_elapsed_ticks,
@@ -162,8 +167,15 @@ char *json_serialize_state(const Simulation *sim) {
             lane_dir_str(inter->preempt_lane),
             (unsigned long)inter->preempt_emergency_id,
             (unsigned long)inter->recovery_remaining,
+            MAX_LANE_CAPACITY,
+            inter->lane_full[LANE_NORTH] ? "true" : "false",
+            inter->lane_full[LANE_EAST] ? "true" : "false",
+            inter->lane_full[LANE_SOUTH] ? "true" : "false",
+            inter->lane_full[LANE_WEST] ? "true" : "false",
             inter->last_queue_op,
             inter->last_queue_lane);
+        jb_append_escaped_str(&jb, inter->last_decision);
+        jb_appendf(&jb, ",");
 
         /* Lights */
         jb_appendf(&jb, "\"lights\":{\"N\":\"%s\",\"E\":\"%s\",\"S\":\"%s\",\"W\":\"%s\"},",
@@ -212,9 +224,13 @@ char *json_serialize_state(const Simulation *sim) {
         jb_appendf(&jb, "]},");
 
         /* Emergency Priority Queue (Binary Min-Heap array) */
-        jb_appendf(&jb, "\"emergencyPQ\":{\"lastOp\":\"%s\",\"lastAffectedIdx\":%d,\"size\":%lu,\"items\":[",
+        jb_appendf(&jb,
+                   "\"emergencyPQ\":{\"lastOp\":\"%s\",\"lastAffectedIdx\":%d,"
+                   "\"swaps\":%lu,\"comparisons\":%lu,\"size\":%lu,\"items\":[",
                    inter->emergency_pq.last_op,
                    inter->emergency_pq.last_affected_idx,
+                   (unsigned long)inter->emergency_pq.last_swaps,
+                   (unsigned long)inter->emergency_pq.last_comparisons,
                    (unsigned long)inter->emergency_pq.size);
         for (size_t h = 0; h < inter->emergency_pq.size; h++) {
             const PQItem *it = &inter->emergency_pq.items[h];
@@ -281,6 +297,57 @@ char *json_serialize_compare(const SimMetrics *fixed_m, const SimMetrics *smart_
     append_metrics_obj(&jb, fixed_m);
     jb_appendf(&jb, ",\"smart\":");
     append_metrics_obj(&jb, smart_m);
+    jb_appendf(&jb, "}");
+    return jb.oom ? NULL : jb.buf;
+}
+
+static float calc_pct_change(float base_val, float new_val) {
+    if (base_val <= 0.0001f) return 0.0f;
+    return ((new_val - base_val) / base_val) * 100.0f;
+}
+
+char *json_serialize_compare_multi(const SimMetrics *fixed_m, const SimMetrics *smart_m,
+                                   const uint32_t *seeds, int num_seeds, uint32_t ticks,
+                                   const SimMetrics *fixed_rates, const SimMetrics *smart_rates) {
+    if (!fixed_m || !smart_m || !seeds || num_seeds <= 0) return NULL;
+    JsonBuf jb;
+    jb_init(&jb, 4096);
+    jb_appendf(&jb, "{\"seed\":%lu,\"ticks\":%lu,\"seeds\":[",
+               (unsigned long)seeds[0], (unsigned long)ticks);
+    for (int i = 0; i < num_seeds; i++) {
+        if (i > 0) jb_appendf(&jb, ",");
+        jb_appendf(&jb, "%lu", (unsigned long)seeds[i]);
+    }
+    jb_appendf(&jb, "],\"fixed\":");
+    append_metrics_obj(&jb, fixed_m);
+    jb_appendf(&jb, ",\"smart\":");
+    append_metrics_obj(&jb, smart_m);
+
+    jb_appendf(&jb,
+        ",\"pctChange\":{\"emergencyResponsePct\":%.2f,\"avgWaitPct\":%.2f,\"throughputPct\":%.2f}",
+        calc_pct_change(fixed_m->avg_emergency_response_sec, smart_m->avg_emergency_response_sec),
+        calc_pct_change(fixed_m->avg_wait_sec, smart_m->avg_wait_sec),
+        calc_pct_change(fixed_m->throughput_per_min, smart_m->throughput_per_min));
+
+    if (fixed_rates && smart_rates) {
+        jb_appendf(&jb, ",\"byArrivalRate\":[");
+        for (int r = 0; r < 4; r++) {
+            if (r > 0) jb_appendf(&jb, ",");
+            jb_appendf(&jb,
+                "{\"rate\":%d,\"fixedEmerg\":%.3f,\"smartEmerg\":%.3f,"
+                "\"fixedWait\":%.3f,\"smartWait\":%.3f,"
+                "\"fixedThroughput\":%.2f,\"smartThroughput\":%.2f}",
+                r + 1,
+                fixed_rates[r].avg_emergency_response_sec,
+                smart_rates[r].avg_emergency_response_sec,
+                fixed_rates[r].avg_wait_sec,
+                smart_rates[r].avg_wait_sec,
+                fixed_rates[r].throughput_per_min,
+                smart_rates[r].throughput_per_min);
+        }
+        jb_appendf(&jb, "]");
+    }
+
     jb_appendf(&jb, "}");
     return jb.oom ? NULL : jb.buf;
 }

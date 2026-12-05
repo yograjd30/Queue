@@ -43,6 +43,8 @@ typedef struct {
     uint64_t emergency_response_ticks;
     uint32_t preemption_count;
     uint32_t starvation_events;
+    uint32_t spillback_events;
+    uint32_t disrupted_vehicles;
     float avg_wait_sec;
     float avg_emergency_response_sec;
     float throughput_per_min;
@@ -87,5 +89,10 @@ bool sim_apply_scenario(Simulation *sim, const char *name);
 /* Run deterministic comparison: Fixed-Timer vs Smart Controller with identical seed. */
 void sim_compare(uint32_t seed, int num_intersections, float arrival_rate, uint32_t ticks,
                  SimMetrics *out_fixed, SimMetrics *out_smart);
+
+/* Run multi-seed comparison with scripted emergencies at fixed ticks. */
+void sim_compare_multi(const uint32_t *seeds, int num_seeds, int num_intersections,
+                       float arrival_rate, uint32_t ticks,
+                       SimMetrics *out_fixed, SimMetrics *out_smart);
 
 #endif /* SIMULATION_H */

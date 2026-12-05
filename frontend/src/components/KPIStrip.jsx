@@ -86,10 +86,17 @@ export default function KPIStrip({ state }) {
       suffix: 's',
       highlight: 'text-[var(--accent)]',
     },
+    {
+      label: 'Spillbacks',
+      value: m.spillbackEvents || 0,
+      decimals: 0,
+      suffix: '',
+      highlight: (m.spillbackEvents || 0) > 0 ? 'text-[var(--warning)]' : 'text-[var(--text-primary)]',
+    },
   ];
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
       {items.map((item) => (
         <div
           key={item.label}

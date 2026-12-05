@@ -56,6 +56,50 @@ int main(void) {
     printf("  SMART -> AvgWait: %.2fs, EmergResp: %.2fs, Cleared: %lu\n",
            m_smart.avg_wait_sec, m_smart.avg_emergency_response_sec, (unsigned long)m_smart.total_cleared);
 
+    /* 3000-tick strict emergency priority & heap invariant stress test */
+    printf("\nRunning 3000-tick heap invariant + strict priority stress test...\n");
+    SimConfig stress_cfg = { 2.5f, 1.0f, 2, 777u, SIM_MODE_SMART };
+    Simulation stress;
+    assert(sim_init(&stress, stress_cfg));
+    for (int t = 0; t < 3000; t++) {
+        if (t % 90 == 0) {
+            sim_spawn_vehicle(&stress, 0, LANE_WEST, VEH_POLICE);
+            sim_spawn_vehicle(&stress, 0, LANE_NORTH, VEH_FIRE_TRUCK);
+            sim_spawn_vehicle(&stress, 0, LANE_SOUTH, VEH_AMBULANCE);
+        }
+        sim_step(&stress);
+        for (int j = 0; j < stress.config.num_intersections; j++) {
+            const PriorityQueue *pq = &stress.intersections[j].emergency_pq;
+            for (size_t i = 0; i < pq->size; i++) {
+                /* Strict class priority: effective_priority must never drop below base priority */
+                assert(pq->items[i].effective_priority >= vehicle_base_priority(pq->items[i].vehicle.type));
+                if (i > 0) {
+                    size_t p = (i - 1) / 2;
+                    const PQItem *parent = &pq->items[p];
+                    const PQItem *child = &pq->items[i];
+                    if (child->effective_priority == parent->effective_priority) {
+                        if (child->vehicle.eta_ticks == parent->vehicle.eta_ticks) {
+                            if (child->vehicle.arrival_tick == parent->vehicle.arrival_tick) {
+                                assert(parent->vehicle.id <= child->vehicle.id);
+                            } else {
+                                assert(parent->vehicle.arrival_tick <= child->vehicle.arrival_tick);
+                            }
+                        } else {
+                            assert(parent->vehicle.eta_ticks <= child->vehicle.eta_ticks);
+                        }
+                    } else {
+                        assert(parent->effective_priority <= child->effective_priority);
+                    }
+                }
+            }
+        }
+    }
+    printf("  3000-tick stress test PASSED (emergencies cleared: %lu, spillbacks: %lu, disrupted: %lu)\n",
+           (unsigned long)stress.metrics.emergency_cleared,
+           (unsigned long)stress.metrics.spillback_events,
+           (unsigned long)stress.metrics.disrupted_vehicles);
+    sim_destroy(&stress);
+
     printf("Phase 2 CLI verification PASSED!\n");
     return 0;
 }

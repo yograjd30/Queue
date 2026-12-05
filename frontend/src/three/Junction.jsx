@@ -128,27 +128,46 @@ export default function Junction({
         </mesh>
       )}
 
+      {/* Lane-full / Spillback 3D Warning Strips */}
+      {['N', 'E', 'S', 'W'].map((dir) => {
+        if (!inter?.laneFull?.[dir]) return null;
+        const pos =
+          dir === 'N' ? [-1.76, 0.05, -20.5] :
+          dir === 'S' ? [1.76, 0.05, 20.5] :
+          dir === 'W' ? [-20.5, 0.05, 1.76] :
+          [20.5, 0.05, -1.76];
+        const rotY = dir === 'E' || dir === 'W' ? Math.PI / 2 : 0;
+        return (
+          <mesh key={`sb-${dir}`} position={pos} rotation={[-Math.PI / 2, 0, rotY]}>
+            <planeGeometry args={[2.6, 1.1]} />
+            <meshStandardMaterial
+              color="#f59e0b"
+              emissive="#f59e0b"
+              emissiveIntensity={isNight ? 2.2 : 1.2}
+              transparent
+              opacity={0.85}
+            />
+          </mesh>
+        );
+      })}
+
       {/* 4 Signal Poles */}
       <TrafficLight position={[-4.8, 0, -5.2]} rotationY={0} state={lights.N} isNight={isNight} />
       <TrafficLight position={[4.8, 0, 5.2]} rotationY={Math.PI} state={lights.S} isNight={isNight} />
       <TrafficLight position={[-5.2, 0, 4.8]} rotationY={Math.PI / 2} state={lights.W} isNight={isNight} />
       <TrafficLight position={[5.2, 0, -4.8]} rotationY={-Math.PI / 2} state={lights.E} isNight={isNight} />
 
-      {/* Floating Junction Badge / Preempt Alert */}
-      <Html position={[0, 5.8, 0]} center distanceFactor={36} zIndexRange={[10, 0]}>
-        <div
-          onClick={() => onSelect(inter.id)}
-          className={`cursor-pointer select-none px-2.5 py-1 rounded-md text-[11px] font-mono border backdrop-blur-md whitespace-nowrap ${
-            preemptActive
-              ? 'bg-red-950/90 border-red-500 text-red-100'
-              : isSelected
-              ? 'bg-zinc-900/90 border-sky-400 text-sky-200'
-              : 'bg-zinc-900/75 border-white/15 text-zinc-200'
-          }`}
-        >
-          {preemptActive ? `PREEMPT J${inter.id + 1} · ${preemptLane}` : `J${inter.id + 1} · ${inter.currentPhase}`}
-        </div>
-      </Html>
+      {/* Compact Preempt Badge only when actively preempting (decluttered) */}
+      {preemptActive && (
+        <Html position={[0, 4.6, 0]} center distanceFactor={34} zIndexRange={[10, 0]}>
+          <div
+            onClick={() => onSelect(inter.id)}
+            className="cursor-pointer select-none px-2 py-0.5 rounded text-[10px] font-mono border backdrop-blur-md whitespace-nowrap bg-red-950/90 border-red-500 text-red-100"
+          >
+            PREEMPT J{inter.id + 1} · {preemptLane}
+          </div>
+        </Html>
+      )}
     </group>
   );
 }

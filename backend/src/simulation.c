@@ -45,6 +45,11 @@ static void advance_phase_ring(Simulation *sim, Intersection *inter, const char 
         inter->phase_target_ticks = YELLOW_TICKS;
     }
 
+    snprintf(inter->last_decision, sizeof(inter->last_decision),
+             "Switched %s -> %s: %s (target %.1fs)",
+             phase_str(old_front), phase_str(next_phase), reason,
+             (float)inter->phase_target_ticks / (float)TICKS_PER_SEC);
+
     char msg[128];
     snprintf(msg, sizeof(msg), "J%d phase -> %s (%s)", inter->id + 1, phase_str(next_phase), reason);
     log_event(sim, "signal", inter->id, msg);
@@ -63,7 +68,6 @@ static bool phase_is_yellow(SignalPhase phase) {
 
 static void add_crossing_vehicle(Intersection *inter, Vehicle v) {
     if (inter->crossing_count >= MAX_CROSSING_VEHICLES) {
-        /* Shift out oldest if full */
         for (int i = 1; i < inter->crossing_count; i++) {
             inter->crossing[i - 1] = inter->crossing[i];
         }
@@ -90,6 +94,22 @@ static void update_queued_positions(Intersection *inter) {
             curr = curr->next;
             idx++;
         }
+        inter->lane_full[l] = (queue_size(&inter->lanes[l]) >= MAX_LANE_CAPACITY);
+    }
+}
+
+static void trigger_corridor_preclear(Simulation *sim, const Vehicle *ev) {
+    if (sim->config.mode != SIM_MODE_SMART) return;
+    if (ev->target_intersection < 0 || ev->target_intersection >= sim->config.num_intersections) return;
+    Intersection *target = &sim->intersections[ev->target_intersection];
+    if (!target->corridor_preclear) {
+        target->corridor_preclear = true;
+        target->corridor_lane = ev->lane;
+        char cmsg[128];
+        snprintf(cmsg, sizeof(cmsg), "corridor pre-clear: J%d for %s #%lu lane %s",
+                 target->id + 1, vehicle_type_str(ev->type),
+                 (unsigned long)ev->id, lane_dir_str(ev->lane));
+        log_event(sim, "corridor", target->id, cmsg);
     }
 }
 
@@ -100,7 +120,6 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
         LightState light = intersection_get_lane_light(inter, ev->lane);
         bool can_cross = (light == LIGHT_GREEN);
 
-        /* Move toward stop line */
         float dist_to_stop = 0.0f;
         switch (ev->lane) {
             case LANE_NORTH:
@@ -124,7 +143,6 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
 
         if (dist_to_stop < 0.0f) {
             if (!can_cross && sim->config.mode == SIM_MODE_FIXED) {
-                /* Wait just behind stop line in fixed mode if red */
                 switch (ev->lane) {
                     case LANE_NORTH: ev->y = -STOP_LINE_DIST - 4.0f; break;
                     case LANE_SOUTH: ev->y =  STOP_LINE_DIST + 4.0f; break;
@@ -134,7 +152,6 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
                 }
                 dist_to_stop = 4.0f;
             } else if (!can_cross) {
-                /* Hold at stop line until all-red clears */
                 switch (ev->lane) {
                     case LANE_NORTH: ev->y = -STOP_LINE_DIST - 2.0f; break;
                     case LANE_SOUTH: ev->y =  STOP_LINE_DIST + 2.0f; break;
@@ -148,10 +165,9 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
         ev->eta_ticks = (dist_to_stop > 0.0f) ? (dist_to_stop / ev->speed) : 0.0f;
     }
 
-    /* Re-heapify via aging check (also handles ETA updates) */
-    pq_apply_aging(&inter->emergency_pq, sim->tick, 50, 1);
+    /* Strict priority order: re-heapify with Floyd's O(n) bottom-up heapify (no aging on emergency classes) */
+    pq_heapify(&inter->emergency_pq);
 
-    /* Check if highest-priority emergency vehicle has crossed the stop line on green */
     Vehicle top;
     while (pq_peek(&inter->emergency_pq, &top)) {
         LightState light = intersection_get_lane_light(inter, top.lane);
@@ -172,6 +188,9 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
             sim->metrics.total_cleared++;
             add_crossing_vehicle(inter, popped);
 
+            /* Pre-clear downstream target junction as soon as emergency starts crossing */
+            trigger_corridor_preclear(sim, &popped);
+
             char msg[128];
             snprintf(msg, sizeof(msg), "%s #%lu cleared stop line at J%d",
                      vehicle_type_str(popped.type), (unsigned long)popped.id, inter->id + 1);
@@ -180,6 +199,14 @@ static void step_emergency_vehicles(Simulation *sim, Intersection *inter) {
             if (inter->preempt_active && inter->preempt_emergency_id == popped.id) {
                 inter->preempt_active = false;
                 inter->recovery_remaining = RECOVERY_TICKS;
+                inter->recovery_pending_resume = true;
+
+                /* Count disrupted vehicles in opposing lanes that lost green time */
+                bool preempt_ns = (popped.lane == LANE_NORTH || popped.lane == LANE_SOUTH);
+                uint32_t disrupted = preempt_ns
+                    ? (uint32_t)(queue_size(&inter->lanes[LANE_EAST]) + queue_size(&inter->lanes[LANE_WEST]))
+                    : (uint32_t)(queue_size(&inter->lanes[LANE_NORTH]) + queue_size(&inter->lanes[LANE_SOUTH]));
+                sim->metrics.disrupted_vehicles += disrupted;
             }
         } else {
             break;
@@ -219,10 +246,13 @@ static void step_signal_controller(Simulation *sim, Intersection *inter) {
         }
     }
 
-    /* 3. Smart-mode Emergency Preemption */
+    /* 3. Smart-mode Emergency Preemption & Downstream Corridor Pre-Clear */
     if (sim->config.mode == SIM_MODE_SMART) {
         Vehicle top;
-        if (pq_peek(&inter->emergency_pq, &top) && top.eta_ticks <= DETECTION_RANGE_TICKS) {
+        bool has_local_emerg = pq_peek(&inter->emergency_pq, &top) && top.eta_ticks <= DETECTION_RANGE_TICKS;
+
+        if (has_local_emerg) {
+            inter->corridor_preclear = false;
             bool target_is_green = phase_matches_lane(inter->current_phase, top.lane);
 
             if (!inter->preempt_active) {
@@ -230,22 +260,19 @@ static void step_signal_controller(Simulation *sim, Intersection *inter) {
                 inter->preempt_lane = top.lane;
                 inter->preempt_emergency_id = top.id;
                 inter->preempt_elapsed_ticks = 0;
-                inter->resume_phase = inter->current_phase;
+                /* Save interrupted green phase to resume during recovery */
+                if (inter->current_phase == PHASE_NS_GREEN || inter->current_phase == PHASE_NS_YELLOW) {
+                    inter->resume_phase = PHASE_NS_GREEN;
+                } else {
+                    inter->resume_phase = PHASE_EW_GREEN;
+                }
                 sim->metrics.preemption_count++;
 
                 char msg[128];
-                snprintf(msg, sizeof(msg), "%s #%lu detected at J%d lane %s, preempting!",
+                snprintf(msg, sizeof(msg), "%s #%lu detected at J%d lane %s, preempting",
                          vehicle_type_str(top.type), (unsigned long)top.id,
                          inter->id + 1, lane_dir_str(top.lane));
                 log_event(sim, "preempt", inter->id, msg);
-
-                /* Multi-intersection corridor pre-alert */
-                if (top.target_intersection >= 0 && top.target_intersection < sim->config.num_intersections) {
-                    char cmsg[128];
-                    snprintf(cmsg, sizeof(cmsg), "Green corridor: pre-clearing J%d for %s #%lu",
-                             top.target_intersection + 1, vehicle_type_str(top.type), (unsigned long)top.id);
-                    log_event(sim, "corridor", top.target_intersection, cmsg);
-                }
             }
 
             inter->preempt_elapsed_ticks++;
@@ -254,30 +281,70 @@ static void step_signal_controller(Simulation *sim, Intersection *inter) {
             if (inter->preempt_elapsed_ticks >= MAX_PREEMPT_TICKS) {
                 inter->preempt_active = false;
                 inter->recovery_remaining = RECOVERY_TICKS;
+                inter->recovery_pending_resume = true;
                 advance_phase_ring(sim, inter, "max preempt safeguard");
                 return;
             }
 
             if (target_is_green) {
-                /* Hold green until emergency vehicle clears */
+                snprintf(inter->last_decision, sizeof(inter->last_decision),
+                         "Holding %s: heap top %s #%lu ETA %.1fs lane %s",
+                         phase_str(inter->current_phase),
+                         vehicle_type_str(top.type), (unsigned long)top.id,
+                         top.eta_ticks / (float)TICKS_PER_SEC, lane_dir_str(top.lane));
                 return;
             } else if (!phase_is_yellow(inter->current_phase)) {
-                /* Safely transition conflicting green -> yellow (respecting min green or at least 10 ticks) */
                 if (inter->phase_elapsed_ticks >= 10) {
-                    advance_phase_ring(sim, inter, "emergency preempt");
+                    char reason[96];
+                    snprintf(reason, sizeof(reason), "heap top %s #%lu ETA %.1fs lane %s",
+                             vehicle_type_str(top.type), (unsigned long)top.id,
+                             top.eta_ticks / (float)TICKS_PER_SEC, lane_dir_str(top.lane));
+                    advance_phase_ring(sim, inter, reason);
                     return;
                 }
             }
-        } else if (inter->preempt_active) {
-            inter->preempt_active = false;
+        } else {
+            if (inter->preempt_active) {
+                inter->preempt_active = false;
+            }
+            /* Corridor pre-clear when downstream emergency is approaching */
+            if (inter->corridor_preclear) {
+                if (phase_matches_lane(inter->current_phase, inter->corridor_lane)) {
+                    snprintf(inter->last_decision, sizeof(inter->last_decision),
+                             "Holding %s: corridor pre-clear lane %s",
+                             phase_str(inter->current_phase), lane_dir_str(inter->corridor_lane));
+                    return;
+                } else if (!phase_is_yellow(inter->current_phase) && inter->phase_elapsed_ticks >= 10) {
+                    advance_phase_ring(sim, inter, "corridor pre-clear");
+                    return;
+                }
+            }
         }
     }
 
+    /* 4. Post-preemption Recovery: resume interrupted phase and grant extra green up to MAX_GREEN_TICKS */
     if (inter->recovery_remaining > 0) {
         inter->recovery_remaining--;
+        if (sim->config.mode == SIM_MODE_SMART && inter->recovery_pending_resume) {
+            if (inter->current_phase != inter->resume_phase &&
+                !phase_is_yellow(inter->current_phase) &&
+                inter->phase_elapsed_ticks >= 10) {
+                inter->recovery_pending_resume = false;
+                advance_phase_ring(sim, inter, "recovery resume");
+                return;
+            } else if (inter->current_phase == inter->resume_phase) {
+                inter->recovery_pending_resume = false;
+                uint32_t boosted = intersection_compute_green_ticks(inter, inter->current_phase, SIM_MODE_SMART);
+                if (boosted > inter->phase_target_ticks) {
+                    inter->phase_target_ticks = boosted;
+                }
+            }
+        }
+    } else {
+        inter->recovery_pending_resume = false;
     }
 
-    /* 4. Normal phase timing via Circular Queue */
+    /* 5. Normal phase timing via Circular Queue */
     inter->phase_elapsed_ticks++;
     if (inter->phase_elapsed_ticks >= inter->phase_target_ticks) {
         advance_phase_ring(sim, inter, "timer");
@@ -285,7 +352,6 @@ static void step_signal_controller(Simulation *sim, Intersection *inter) {
 }
 
 static void step_regular_queues(Simulation *sim, Intersection *inter) {
-    /* Dequeue 1 vehicle per green lane every 4 ticks (saturation flow rate) */
     if (sim->tick % 4 == 0) {
         for (int l = 0; l < NUM_LANES; l++) {
             if (sim->blocked_intersection == inter->id && sim->blocked_lane == l) {
@@ -318,9 +384,24 @@ static void step_crossing_vehicles(Simulation *sim, Intersection *inter) {
             case LANE_EAST:  v.x -= v.speed; break;
             default: break;
         }
+
+        /* Within 12 ticks of exiting, ensure downstream corridor pre-clear is active */
+        if (vehicle_is_emergency(v.type) && v.target_intersection >= 0) {
+            float dist_to_exit = 0.0f;
+            switch (v.lane) {
+                case LANE_NORTH: dist_to_exit = EXIT_DIST - v.y; break;
+                case LANE_SOUTH: dist_to_exit = v.y + EXIT_DIST; break;
+                case LANE_WEST:  dist_to_exit = EXIT_DIST - v.x; break;
+                case LANE_EAST:  dist_to_exit = v.x + EXIT_DIST; break;
+                default: break;
+            }
+            if (dist_to_exit / v.speed <= 12.0f) {
+                trigger_corridor_preclear(sim, &v);
+            }
+        }
+
         bool exited = (v.x > EXIT_DIST || v.x < -EXIT_DIST || v.y > EXIT_DIST || v.y < -EXIT_DIST);
         if (exited) {
-            /* Multi-intersection corridor transfer for emergency vehicles */
             if (vehicle_is_emergency(v.type) &&
                 v.target_intersection >= 0 &&
                 v.target_intersection < sim->config.num_intersections &&
@@ -329,6 +410,7 @@ static void step_crossing_vehicles(Simulation *sim, Intersection *inter) {
                 v.target_intersection = (v.target_intersection + 1 < sim->config.num_intersections)
                                         ? v.target_intersection + 1 : -1;
                 v.arrival_tick = sim->tick;
+                sim->intersections[v.intersection_id].corridor_preclear = false;
                 intersection_push_emergency(&sim->intersections[v.intersection_id], v);
             }
         } else {
@@ -416,10 +498,10 @@ bool sim_spawn_vehicle(Simulation *sim, int intersection_id, LaneDir lane, Vehic
         v.target_intersection = intersection_id + 1;
     }
 
-    sim->metrics.total_spawned++;
     Intersection *inter = &sim->intersections[intersection_id];
 
     if (vehicle_is_emergency(type)) {
+        sim->metrics.total_spawned++;
         char msg[128];
         snprintf(msg, sizeof(msg), "Spawned %s #%lu at J%d lane %s",
                  vehicle_type_str(type), (unsigned long)v.id,
@@ -427,7 +509,21 @@ bool sim_spawn_vehicle(Simulation *sim, int intersection_id, LaneDir lane, Vehic
         log_event(sim, "spawn", intersection_id, msg);
         return intersection_push_emergency(inter, v);
     } else {
-        return intersection_enqueue_regular(inter, v);
+        if (!intersection_enqueue_regular(inter, v)) {
+            if (inter->lane_full[lane]) {
+                sim->metrics.spillback_events++;
+                if (sim->tick - inter->last_spillback_log_tick[lane] >= 15) {
+                    inter->last_spillback_log_tick[lane] = sim->tick;
+                    char smsg[128];
+                    snprintf(smsg, sizeof(smsg), "lane_full / spillback on J%d lane %s (cap %d)",
+                             intersection_id + 1, lane_dir_str(lane), MAX_LANE_CAPACITY);
+                    log_event(sim, "spillback", intersection_id, smsg);
+                }
+            }
+            return false;
+        }
+        sim->metrics.total_spawned++;
+        return true;
     }
 }
 
@@ -442,12 +538,12 @@ void sim_step(Simulation *sim) {
         if (rng_float(sim) < p) {
             int j = (int)(rng_next(sim) % (uint32_t)sim->config.num_intersections);
             LaneDir lane = (LaneDir)(rng_next(sim) % NUM_LANES);
-            /* ~3% chance of automatic emergency vehicle */
+            /* ~0.7% chance of automatic emergency vehicle */
             float er = rng_float(sim);
             VehicleType vtype = VEH_REGULAR;
-            if (er < 0.015f) vtype = VEH_AMBULANCE;
-            else if (er < 0.024f) vtype = VEH_FIRE_TRUCK;
-            else if (er < 0.030f) vtype = VEH_POLICE;
+            if (er < 0.0035f) vtype = VEH_AMBULANCE;
+            else if (er < 0.0055f) vtype = VEH_FIRE_TRUCK;
+            else if (er < 0.0070f) vtype = VEH_POLICE;
             sim_spawn_vehicle(sim, j, lane, vtype);
         }
         prob_per_tick -= 1.0f;
@@ -474,7 +570,6 @@ void sim_step(Simulation *sim) {
         sim->metrics.max_queue_length = (uint32_t)current_max_q;
     }
 
-    /* Update aggregate metrics */
     if (sim->metrics.total_cleared > 0) {
         sim->metrics.avg_wait_sec =
             ((float)sim->metrics.total_wait_ticks / (float)sim->metrics.total_cleared) / (float)TICKS_PER_SEC;
@@ -488,7 +583,6 @@ void sim_step(Simulation *sim) {
         sim->metrics.throughput_per_min = (float)sim->metrics.total_cleared / elapsed_min;
     }
 
-    /* Record rolling window metric every 5 ticks (1 second) */
     if (sim->tick % TICKS_PER_SEC == 0) {
         TickMetric tm;
         tm.tick = sim->tick;
@@ -543,20 +637,84 @@ bool sim_apply_scenario(Simulation *sim, const char *name) {
     return false;
 }
 
+static void run_single_compare(uint32_t seed, int num_intersections, float arrival_rate,
+                               uint32_t ticks, SimMode mode, SimMetrics *out) {
+    SimConfig cfg = { arrival_rate, 1.0f, num_intersections, seed, mode };
+    Simulation s;
+    if (!sim_init(&s, cfg)) return;
+
+    for (uint32_t t = 0; t < ticks; t++) {
+        /* Inject scripted emergencies at fixed ticks identically in both modes */
+        if (t == 80 || t == 580 || t == 1080) {
+            sim_spawn_vehicle(&s, 0, LANE_WEST, VEH_AMBULANCE);
+        } else if (t == 240 || t == 820) {
+            sim_spawn_vehicle(&s, 0, LANE_NORTH, VEH_FIRE_TRUCK);
+        } else if (t == 420 || t == 1320) {
+            int j = (num_intersections > 1) ? 1 : 0;
+            sim_spawn_vehicle(&s, j, LANE_SOUTH, VEH_POLICE);
+        }
+        sim_step(&s);
+    }
+
+    if (out) *out = s.metrics;
+    sim_destroy(&s);
+}
+
 void sim_compare(uint32_t seed, int num_intersections, float arrival_rate, uint32_t ticks,
                  SimMetrics *out_fixed, SimMetrics *out_smart) {
-    SimConfig cfg_fixed = { arrival_rate, 1.0f, num_intersections, seed, SIM_MODE_FIXED };
-    SimConfig cfg_smart = { arrival_rate, 1.0f, num_intersections, seed, SIM_MODE_SMART };
+    run_single_compare(seed, num_intersections, arrival_rate, ticks, SIM_MODE_FIXED, out_fixed);
+    run_single_compare(seed, num_intersections, arrival_rate, ticks, SIM_MODE_SMART, out_smart);
+}
 
-    Simulation s_fixed, s_smart;
-    if (sim_init(&s_fixed, cfg_fixed)) {
-        for (uint32_t t = 0; t < ticks; t++) sim_step(&s_fixed);
-        if (out_fixed) *out_fixed = s_fixed.metrics;
-        sim_destroy(&s_fixed);
+static void accumulate_metrics(SimMetrics *acc, const SimMetrics *m) {
+    acc->total_spawned += m->total_spawned;
+    acc->total_cleared += m->total_cleared;
+    acc->total_wait_ticks += m->total_wait_ticks;
+    if (m->max_queue_length > acc->max_queue_length) acc->max_queue_length = m->max_queue_length;
+    acc->emergency_cleared += m->emergency_cleared;
+    acc->emergency_response_ticks += m->emergency_response_ticks;
+    acc->preemption_count += m->preemption_count;
+    acc->starvation_events += m->starvation_events;
+    acc->spillback_events += m->spillback_events;
+    acc->disrupted_vehicles += m->disrupted_vehicles;
+    acc->avg_wait_sec += m->avg_wait_sec;
+    acc->avg_emergency_response_sec += m->avg_emergency_response_sec;
+    acc->throughput_per_min += m->throughput_per_min;
+}
+
+static void average_metrics(SimMetrics *acc, int n) {
+    if (n <= 0) return;
+    acc->total_spawned /= (uint32_t)n;
+    acc->total_cleared /= (uint32_t)n;
+    acc->emergency_cleared /= (uint32_t)n;
+    acc->preemption_count /= (uint32_t)n;
+    acc->starvation_events /= (uint32_t)n;
+    acc->spillback_events /= (uint32_t)n;
+    acc->disrupted_vehicles /= (uint32_t)n;
+    acc->avg_wait_sec /= (float)n;
+    acc->avg_emergency_response_sec /= (float)n;
+    acc->throughput_per_min /= (float)n;
+}
+
+void sim_compare_multi(const uint32_t *seeds, int num_seeds, int num_intersections,
+                       float arrival_rate, uint32_t ticks,
+                       SimMetrics *out_fixed, SimMetrics *out_smart) {
+    SimMetrics acc_fixed, acc_smart;
+    memset(&acc_fixed, 0, sizeof(acc_fixed));
+    memset(&acc_smart, 0, sizeof(acc_smart));
+
+    for (int i = 0; i < num_seeds; i++) {
+        SimMetrics mf, ms;
+        memset(&mf, 0, sizeof(mf));
+        memset(&ms, 0, sizeof(ms));
+        run_single_compare(seeds[i], num_intersections, arrival_rate, ticks, SIM_MODE_FIXED, &mf);
+        run_single_compare(seeds[i], num_intersections, arrival_rate, ticks, SIM_MODE_SMART, &ms);
+        accumulate_metrics(&acc_fixed, &mf);
+        accumulate_metrics(&acc_smart, &ms);
     }
-    if (sim_init(&s_smart, cfg_smart)) {
-        for (uint32_t t = 0; t < ticks; t++) sim_step(&s_smart);
-        if (out_smart) *out_smart = s_smart.metrics;
-        sim_destroy(&s_smart);
-    }
+
+    average_metrics(&acc_fixed, num_seeds);
+    average_metrics(&acc_smart, num_seeds);
+    if (out_fixed) *out_fixed = acc_fixed;
+    if (out_smart) *out_smart = acc_smart;
 }

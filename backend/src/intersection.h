@@ -20,6 +20,7 @@
 #define DETECTION_RANGE_TICKS 35.0f                 /* 7s lookahead */
 
 #define MAX_CROSSING_VEHICLES 16
+#define MAX_LANE_CAPACITY     12
 #define STOP_LINE_DIST        22.0f
 #define SPAWN_DIST            95.0f
 #define EXIT_DIST             105.0f
@@ -65,18 +66,24 @@ typedef struct {
     uint32_t recovery_remaining;
     bool pending_preempt_switch;
     SignalPhase resume_phase;
+    bool recovery_pending_resume;
+    bool corridor_preclear;
+    LaneDir corridor_lane;
 
-    /* Starvation / aging tracking per lane */
+    /* Starvation / aging & bounded capacity tracking per lane */
     int lane_age_boost[NUM_LANES];
     uint32_t last_starvation_log_tick[NUM_LANES];
+    bool lane_full[NUM_LANES];
+    uint32_t last_spillback_log_tick[NUM_LANES];
 
     /* Vehicles currently crossing the intersection box (for smooth animation) */
     Vehicle crossing[MAX_CROSSING_VEHICLES];
     int crossing_count;
 
-    /* Last queue operation for DSA visualizer */
+    /* Last queue operation & decision explanation for DSA visualizer */
     char last_queue_op[32];
     int last_queue_lane;
+    char last_decision[160];
 } Intersection;
 
 static inline const char *phase_str(SignalPhase p) {

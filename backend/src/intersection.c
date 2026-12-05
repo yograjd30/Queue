@@ -64,6 +64,8 @@ void intersection_reset(Intersection *inter) {
         queue_init(&inter->lanes[i]);
         inter->lane_age_boost[i] = 0;
         inter->last_starvation_log_tick[i] = 0;
+        inter->lane_full[i] = false;
+        inter->last_spillback_log_tick[i] = 0;
     }
     init_phase_ring(&inter->phase_ring);
     pq_clear(&inter->emergency_pq);
@@ -80,10 +82,14 @@ void intersection_reset(Intersection *inter) {
     inter->recovery_remaining = 0;
     inter->pending_preempt_switch = false;
     inter->resume_phase = PHASE_NS_GREEN;
+    inter->recovery_pending_resume = false;
+    inter->corridor_preclear = false;
+    inter->corridor_lane = LANE_WEST;
 
     inter->crossing_count = 0;
     snprintf(inter->last_queue_op, sizeof(inter->last_queue_op), "init");
     inter->last_queue_lane = -1;
+    snprintf(inter->last_decision, sizeof(inter->last_decision), "Initialized NS_GREEN");
 }
 
 LightState intersection_get_lane_light(const Intersection *inter, LaneDir lane) {
@@ -121,8 +127,9 @@ uint32_t intersection_compute_green_ticks(const Intersection *inter, SignalPhase
         return YELLOW_TICKS;
     }
 
-    /* Adaptive: base 5s (25 ticks) + 1.5s (7 ticks) per queued car + aging boost */
-    uint32_t ticks = MIN_GREEN_TICKS + (uint32_t)(q_len * 7) + (uint32_t)(boost * 15);
+    /* Adaptive: base 5s (25 ticks) + 1.5s (7 ticks) per queued car + aging boost + recovery boost */
+    uint32_t recovery_bonus = (inter->recovery_remaining > 0) ? 35 : 0;
+    uint32_t ticks = MIN_GREEN_TICKS + (uint32_t)(q_len * 7) + (uint32_t)(boost * 15) + recovery_bonus;
     if (ticks < MIN_GREEN_TICKS) ticks = MIN_GREEN_TICKS;
     if (ticks > MAX_GREEN_TICKS) ticks = MAX_GREEN_TICKS;
     return ticks;
@@ -131,6 +138,11 @@ uint32_t intersection_compute_green_ticks(const Intersection *inter, SignalPhase
 bool intersection_enqueue_regular(Intersection *inter, Vehicle v) {
     if (!inter || v.lane < 0 || v.lane >= NUM_LANES) return false;
     size_t pos = queue_size(&inter->lanes[v.lane]);
+    if (pos >= MAX_LANE_CAPACITY) {
+        inter->lane_full[v.lane] = true;
+        return false;
+    }
+    inter->lane_full[v.lane] = false;
     position_vehicle_in_lane(&v, pos);
     if (!queue_enqueue(&inter->lanes[v.lane], v)) {
         return false;

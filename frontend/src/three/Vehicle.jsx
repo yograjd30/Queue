@@ -159,6 +159,7 @@ export default function EmergencyVehicle({ data, vehiclesRef, isNight }) {
   const redBarRef = useRef();
   const blueBarRef = useRef();
   const pointRef = useRef();
+  const labelRef = useRef();
   const targetLen = data.type === 'fire_truck' ? 3.2 : data.type === 'ambulance' ? 2.65 : 2.3;
   const glbScene = useOptionalGLB(data.type, targetLen);
 
@@ -174,6 +175,13 @@ export default function EmergencyVehicle({ data, vehiclesRef, isNight }) {
 
     groupRef.current.position.set(entry.x, 0, entry.z);
     groupRef.current.rotation.y = entry.rotY;
+
+    // Distance-based label fade so far vehicles stay decluttered
+    if (labelRef.current) {
+      const dist = state.camera.position.distanceTo(groupRef.current.position);
+      const op = dist > 75 ? 0 : dist < 35 ? 1 : 1 - (dist - 35) / 40;
+      labelRef.current.style.opacity = String(op.toFixed(2));
+    }
 
     const flash = Math.sin(state.clock.elapsedTime * 14) > 0;
     if (redBarRef.current) {
@@ -217,8 +225,11 @@ export default function EmergencyVehicle({ data, vehiclesRef, isNight }) {
       </mesh>
       <pointLight ref={pointRef} position={[0, barY + 0.4, barZ]} distance={10} decay={2} />
 
-      <Html position={[0, labelY, 0]} center distanceFactor={28} zIndexRange={[10, 0]}>
-        <div className="px-2 py-0.5 rounded text-[10px] font-mono bg-red-950/90 text-red-100 border border-red-400/60 whitespace-nowrap select-none">
+      <Html position={[0, labelY, 0]} center distanceFactor={26} zIndexRange={[10, 0]}>
+        <div
+          ref={labelRef}
+          className="px-2 py-0.5 rounded text-[10px] font-mono bg-red-950/90 text-red-100 border border-red-400/60 whitespace-nowrap select-none transition-opacity duration-150"
+        >
           {labelText}
         </div>
       </Html>

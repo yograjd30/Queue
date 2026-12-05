@@ -137,10 +137,39 @@ static void handle_http(struct mg_connection *c, int ev, void *ev_data) {
         free(name);
         send_json(c, ok ? 200 : 400, ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"unknown scenario\"}");
     } else if (mg_match(hm->uri, mg_str("/api/compare"), NULL) && is_method(hm, "GET")) {
+        uint32_t ticks = 1500;
+        uint32_t seeds[10] = { 42u, 101u, 202u, 303u, 404u };
+        int num_seeds = 5;
+
+        char buf[64];
+        if (mg_http_get_var(&hm->query, "ticks", buf, sizeof(buf)) > 0) {
+            long t = strtol(buf, NULL, 10);
+            if (t >= 100 && t <= 10000) ticks = (uint32_t)t;
+        }
+        if (mg_http_get_var(&hm->query, "seeds", buf, sizeof(buf)) > 0) {
+            int count = 0;
+            char *p = buf;
+            while (*p && count < 10) {
+                long s = strtol(p, &p, 10);
+                if (s > 0) seeds[count++] = (uint32_t)s;
+                if (*p == ',') p++;
+                else break;
+            }
+            if (count > 0) num_seeds = count;
+        }
+
         SimMetrics m_fixed, m_smart;
-        sim_compare(g_sim.config.seed, g_sim.config.num_intersections,
-                    g_sim.config.arrival_rate, 300, &m_fixed, &m_smart);
-        char *json = json_serialize_compare(&m_fixed, &m_smart, g_sim.config.seed);
+        sim_compare_multi(seeds, num_seeds, g_sim.config.num_intersections,
+                          g_sim.config.arrival_rate, ticks, &m_fixed, &m_smart);
+
+        SimMetrics fixed_rates[4], smart_rates[4];
+        for (int r = 0; r < 4; r++) {
+            sim_compare_multi(seeds, num_seeds, g_sim.config.num_intersections,
+                              (float)(r + 1), ticks, &fixed_rates[r], &smart_rates[r]);
+        }
+
+        char *json = json_serialize_compare_multi(&m_fixed, &m_smart, seeds, num_seeds,
+                                                  ticks, fixed_rates, smart_rates);
         send_json(c, 200, json);
         free(json);
     } else {
@@ -149,7 +178,7 @@ static void handle_http(struct mg_connection *c, int ev, void *ev_data) {
 }
 
 int main(int argc, char **argv) {
-    const char *listen_url = "http://0.0.0.0:8080";
+    const char *listen_url = "http://127.0.0.1:8080";
     if (argc > 1) listen_url = argv[1];
 
     signal(SIGINT, signal_handler);

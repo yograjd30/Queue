@@ -3,7 +3,8 @@
 #include <string.h>
 #include <stdio.h>
 
-static bool pq_less(const PQItem *a, const PQItem *b) {
+static bool pq_less(PriorityQueue *pq, const PQItem *a, const PQItem *b) {
+    if (pq) pq->last_comparisons++;
     if (a->effective_priority != b->effective_priority) {
         return a->effective_priority < b->effective_priority;
     }
@@ -16,7 +17,8 @@ static bool pq_less(const PQItem *a, const PQItem *b) {
     return a->vehicle.id < b->vehicle.id;
 }
 
-static void pq_swap(PQItem *a, PQItem *b) {
+static void pq_swap(PriorityQueue *pq, PQItem *a, PQItem *b) {
+    if (pq) pq->last_swaps++;
     PQItem tmp = *a;
     *a = *b;
     *b = tmp;
@@ -26,8 +28,8 @@ static void pq_swap(PQItem *a, PQItem *b) {
 static size_t pq_sift_up(PriorityQueue *pq, size_t idx) {
     while (idx > 0) {
         size_t parent = (idx - 1) / 2;
-        if (pq_less(&pq->items[idx], &pq->items[parent])) {
-            pq_swap(&pq->items[idx], &pq->items[parent]);
+        if (pq_less(pq, &pq->items[idx], &pq->items[parent])) {
+            pq_swap(pq, &pq->items[idx], &pq->items[parent]);
             idx = parent;
         } else {
             break;
@@ -43,14 +45,14 @@ static size_t pq_sift_down(PriorityQueue *pq, size_t idx) {
         size_t right = 2 * idx + 2;
         size_t smallest = idx;
 
-        if (left < pq->size && pq_less(&pq->items[left], &pq->items[smallest])) {
+        if (left < pq->size && pq_less(pq, &pq->items[left], &pq->items[smallest])) {
             smallest = left;
         }
-        if (right < pq->size && pq_less(&pq->items[right], &pq->items[smallest])) {
+        if (right < pq->size && pq_less(pq, &pq->items[right], &pq->items[smallest])) {
             smallest = right;
         }
         if (smallest != idx) {
-            pq_swap(&pq->items[idx], &pq->items[smallest]);
+            pq_swap(pq, &pq->items[idx], &pq->items[smallest]);
             idx = smallest;
         } else {
             break;
@@ -69,6 +71,8 @@ bool pq_init(PriorityQueue *pq, size_t initial_capacity) {
     pq->capacity = initial_capacity;
     snprintf(pq->last_op, sizeof(pq->last_op), "init");
     pq->last_affected_idx = -1;
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
     return true;
 }
 
@@ -81,6 +85,8 @@ void pq_destroy(PriorityQueue *pq) {
     pq->capacity = 0;
     snprintf(pq->last_op, sizeof(pq->last_op), "none");
     pq->last_affected_idx = -1;
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
 }
 
 /* Time: O(1) */
@@ -89,6 +95,8 @@ void pq_clear(PriorityQueue *pq) {
     pq->size = 0;
     snprintf(pq->last_op, sizeof(pq->last_op), "clear");
     pq->last_affected_idx = -1;
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
 }
 
 /* Time: O(log n) amortized */
@@ -101,6 +109,9 @@ bool pq_push(PriorityQueue *pq, Vehicle v) {
         pq->items = new_items;
         pq->capacity = new_cap;
     }
+
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
 
     PQItem item;
     item.vehicle = v;
@@ -119,6 +130,8 @@ bool pq_pop(PriorityQueue *pq, Vehicle *out) {
     if (out) {
         *out = pq->items[0].vehicle;
     }
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
     pq->size--;
     if (pq->size > 0) {
         pq->items[0] = pq->items[pq->size];
@@ -166,6 +179,8 @@ bool pq_remove_by_id(PriorityQueue *pq, uint32_t vehicle_id, Vehicle *out) {
             if (out) {
                 *out = pq->items[i].vehicle;
             }
+            pq->last_swaps = 0;
+            pq->last_comparisons = 0;
             pq->size--;
             if (i < pq->size) {
                 pq->items[i] = pq->items[pq->size];
@@ -180,10 +195,24 @@ bool pq_remove_by_id(PriorityQueue *pq, uint32_t vehicle_id, Vehicle *out) {
     return false;
 }
 
+/* Time: O(n) - Floyd's bottom-up heapify */
+void pq_heapify(PriorityQueue *pq) {
+    if (!pq) return;
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
+    for (size_t i = pq->size / 2; i > 0; i--) {
+        pq_sift_down(pq, i - 1);
+    }
+    snprintf(pq->last_op, sizeof(pq->last_op), "reorder");
+    pq->last_affected_idx = pq->size > 0 ? 0 : -1;
+}
+
 /* Time: O(n) - scans items and performs Floyd's bottom-up heapify */
 int pq_apply_aging(PriorityQueue *pq, uint32_t current_tick, uint32_t age_threshold, int boost_amount) {
     if (!pq || pq->size == 0 || boost_amount <= 0) return 0;
     int boosted = 0;
+    pq->last_swaps = 0;
+    pq->last_comparisons = 0;
     for (size_t i = 0; i < pq->size; i++) {
         uint32_t ref_tick = pq->items[i].vehicle.last_aged_tick > 0
                             ? pq->items[i].vehicle.last_aged_tick
@@ -201,7 +230,6 @@ int pq_apply_aging(PriorityQueue *pq, uint32_t current_tick, uint32_t age_thresh
         }
     }
     if (boosted > 0) {
-        /* Floyd's O(n) bottom-up heapify */
         for (size_t i = pq->size / 2; i > 0; i--) {
             pq_sift_down(pq, i - 1);
         }

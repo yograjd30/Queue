@@ -32,6 +32,12 @@ signalsense$(EXE_EXT): $(SRV_SRCS) mongoose.o
 test: test_ds$(EXE_EXT)
 	./test_ds$(EXE_EXT)
 
+test-san:
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -g -o test_ds_san$(EXE_EXT) tests/test_ds.c $(DS_SRCS)
+	./test_ds_san$(EXE_EXT)
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -g -o sim_cli_san$(EXE_EXT) tests/test_sim_cli.c $(SIM_SRCS)
+	./sim_cli_san$(EXE_EXT)
+
 server: signalsense$(EXE_EXT)
 
 clean:

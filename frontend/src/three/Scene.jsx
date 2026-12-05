@@ -35,10 +35,11 @@ function LoadingOverlay() {
   );
 }
 
-function FpsMonitor({ onFpsUpdate, onLowFps }) {
+function FpsMonitor({ onFpsUpdate, onLowFps, onHighFps }) {
   const frames = useRef(0);
   const elapsed = useRef(0);
   const lowStreak = useRef(0);
+  const highStreak = useRef(0);
 
   useFrame((_, delta) => {
     frames.current++;
@@ -48,9 +49,15 @@ function FpsMonitor({ onFpsUpdate, onLowFps }) {
       onFpsUpdate(fps);
       if (fps < 30) {
         lowStreak.current++;
+        highStreak.current = 0;
         if (lowStreak.current >= 3) onLowFps();
+      } else if (fps > 50) {
+        highStreak.current++;
+        lowStreak.current = 0;
+        if (highStreak.current >= 10) onHighFps();
       } else {
         lowStreak.current = 0;
+        highStreak.current = 0;
       }
       frames.current = 0;
       elapsed.current = 0;
@@ -100,6 +107,8 @@ export default function Scene3D({
   onToggleMute,
   cameraMode: controlledCameraMode,
   onCameraModeChange,
+  demoState,
+  onStopDemo,
 }) {
   const [internalCameraMode, setInternalCameraMode] = useState('orbit');
   const cameraMode = controlledCameraMode ?? internalCameraMode;
@@ -184,6 +193,7 @@ export default function Scene3D({
           <FpsMonitor
             onFpsUpdate={setFps}
             onLowFps={() => setHighQuality(false)}
+            onHighFps={() => setHighQuality(true)}
           />
 
           {highQuality && (
@@ -221,18 +231,39 @@ export default function Scene3D({
             </span>
           </>
         )}
-        {!highQuality && (
-          <>
-            <span className="opacity-40">·</span>
-            <span
-              className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px]"
-              title="Auto-enabled when FPS drops below 30 (shadows & post-processing paused)"
-            >
-              Eco mode
-            </span>
-          </>
-        )}
+        <span className="opacity-40">·</span>
+        <button
+          onClick={() => setHighQuality((q) => !q)}
+          className={`px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+            !highQuality
+              ? 'bg-amber-500/20 text-amber-400 border-amber-500/30'
+              : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 opacity-80 hover:opacity-100'
+          }`}
+          title="Toggle High / Eco quality (auto-switches on FPS)"
+        >
+          {highQuality ? 'HQ' : 'Eco mode'}
+        </button>
       </div>
+
+      {/* Top-Center Judge Demo Caption Bar inside 3D Viewport */}
+      {demoState?.active && (
+        <div
+          className={`absolute top-14 left-1/2 -translate-x-1/2 z-10 w-[90%] max-w-xl rounded-xl border backdrop-blur-md px-3.5 py-2 flex items-center justify-between gap-3 text-[12px] ${hudClass}`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 font-mono text-[10px] shrink-0">
+              DEMO {demoState.step}/6
+            </span>
+            <span className="truncate">{demoState.caption}</span>
+          </div>
+          <button
+            onClick={onStopDemo}
+            className="px-2 py-0.5 rounded bg-black/20 hover:bg-black/30 text-[10px] font-mono shrink-0"
+          >
+            ESC · Skip
+          </button>
+        </div>
+      )}
 
       {/* Top-Right HUD: Weather Dropdown, Gear Popover & Small Minimap */}
       <div className="absolute top-4 right-4 z-10 flex items-start gap-2">

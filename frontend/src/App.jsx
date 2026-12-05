@@ -375,6 +375,8 @@ export default function App() {
                     onToggleMute={() => setSirenMuted((m) => !m)}
                     cameraMode={cameraMode}
                     onCameraModeChange={setCameraMode}
+                    demoState={demoState}
+                    onStopDemo={stopJudgeDemo}
                   />
                 ) : (
                   <TrafficCanvas
@@ -387,7 +389,7 @@ export default function App() {
               </div>
 
               {inspectorOpen && (
-                <aside className="w-full lg:w-[400px] shrink-0 lg:h-[65vh] lg:min-h-[460px] overflow-y-auto rounded-2xl">
+                <aside className="w-full lg:w-[46%] xl:w-[48%] shrink-0 lg:h-[65vh] lg:min-h-[460px] overflow-y-auto rounded-2xl">
                   <DSAVisualizer
                     state={state}
                     selectedInter={selectedInter}
@@ -419,8 +421,8 @@ export default function App() {
         {tab === 'complexity' && <ComplexityTab />}
       </main>
 
-      {/* Judge Demo Caption Bar */}
-      {demoState.active && (
+      {/* Judge Demo Caption Bar (shown on non-3D tabs so it never covers ControlPanel) */}
+      {demoState.active && (tab !== 'live' || viewMode !== '3d') && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-3xl bg-zinc-950/90 text-zinc-100 border border-sky-500/40 backdrop-blur-md rounded-xl px-4 py-3 shadow-xl flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-mono text-[11px] shrink-0">

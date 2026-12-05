@@ -144,30 +144,44 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true, pul
 
   return (
     <div className="bg-[var(--bg-card)]/90 backdrop-blur-md border border-[var(--border-hairline)] rounded-2xl p-4 space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2">
-          <Layers className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-          <span>Data structure inspector · Junction {inter.id + 1}</span>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2 whitespace-nowrap truncate">
+          <Layers className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+          <span className="truncate">DSA Inspector · J{inter.id + 1}</span>
         </h2>
-        <span className="text-[12px] font-mono text-[var(--text-muted)]">
+        <span className="text-[11px] font-mono text-[var(--text-muted)] whitespace-nowrap shrink-0">
           op: <span className="text-[var(--text-primary)]">{inter.lastQueueOp}</span>
           {inter.lastQueueLane >= 0 ? ` (${['N', 'E', 'S', 'W'][inter.lastQueueLane]})` : ''}
         </span>
       </div>
 
+      {/* "Why?" Signal Decision Panel */}
+      <div className="bg-[var(--bg-page)] border border-[var(--border-hairline)] rounded-xl px-3 py-2">
+        <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] mb-0.5">
+          <span className="font-medium text-[var(--accent)]">Why? Signal decision</span>
+          <span className="font-mono">{inter.currentPhase}</span>
+        </div>
+        <div className="text-[12px] font-mono text-[var(--text-primary)] leading-snug">
+          {inter.decision || 'Normal phase timing'}
+        </div>
+      </div>
+
       {/* Circular Queue */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between text-[12px]">
-          <span className="font-medium text-[var(--text-secondary)] flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 text-[12px]">
+          <span className="font-medium text-[var(--text-secondary)] flex items-center gap-1.5 whitespace-nowrap">
             <RotateCw
-              className={`w-4 h-4 transition-transform duration-200 ${
+              className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
                 pointerMoved ? 'text-[var(--accent)] rotate-90' : 'text-[var(--text-muted)]'
               }`}
               strokeWidth={1.5}
             />
-            <span>Circular queue · Signal phase ring</span>
+            <span>Circular queue</span>
+            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-page)] border border-[var(--border-hairline)] font-mono text-[10px] text-[var(--positive)]">
+              O(1)
+            </span>
           </span>
-          <span className="font-mono text-[var(--text-muted)]">
+          <span className="font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
             head <span className={pointerMoved ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}>{ring.head}</span> · tail{' '}
             <span className={pointerMoved ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}>{ring.tail}</span> · cap {ring.capacity}
           </span>
@@ -205,13 +219,16 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true, pul
           pulseHeap ? 'ring-2 ring-[var(--accent)] bg-[var(--accent)]/5 p-2' : ''
         }`}
       >
-        <div className="flex items-center justify-between text-[12px]">
-          <span className="font-medium text-[var(--text-secondary)] flex items-center gap-2">
-            <GitBranch className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-            <span>Binary min-heap · Emergency queue</span>
+        <div className="flex items-center justify-between gap-2 text-[12px]">
+          <span className="font-medium text-[var(--text-secondary)] flex items-center gap-1.5 whitespace-nowrap">
+            <GitBranch className="w-4 h-4 text-[var(--text-muted)] shrink-0" strokeWidth={1.5} />
+            <span>Binary min-heap</span>
+            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-page)] border border-[var(--border-hairline)] font-mono text-[10px] text-[var(--accent)]">
+              O(log n)
+            </span>
           </span>
-          <span className="font-mono text-[var(--text-muted)]">
-            size {pq.size} · {pq.lastOp}
+          <span className="font-mono text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+            n={pq.size} · {pq.lastOp} · {pq.comparisons ?? 0} cmp · {pq.swaps ?? 0} swp
           </span>
         </div>
 
@@ -239,37 +256,50 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true, pul
 
       {/* FIFO Linked-List Queues */}
       <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
-        <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-          Linked-list FIFO queues · Approach lanes
+        <div className="flex items-center justify-between text-[12px]">
+          <span className="font-medium text-[var(--text-secondary)] flex items-center gap-1.5 whitespace-nowrap">
+            <span>Linked-list FIFO queues</span>
+            <span className="px-1.5 py-0.2 rounded bg-[var(--bg-page)] border border-[var(--border-hairline)] font-mono text-[10px] text-[var(--positive)]">
+              O(1)
+            </span>
+          </span>
+          <span className="font-mono text-[11px] text-[var(--text-muted)]">
+            cap {inter.laneCapacity ?? 12}/lane
+          </span>
         </div>
         <div className="space-y-1.5">
           {['N', 'E', 'S', 'W'].map((dir, laneIdx) => {
             const q = inter.lanes?.[dir] || [];
             const light = inter.lights?.[dir] || 'red';
+            const isFull = inter.laneFull?.[dir];
             const isActiveOp = inter.lastQueueLane === laneIdx;
             const lightDot =
               light === 'green' ? 'bg-[var(--positive)]' : light === 'yellow' ? 'bg-[var(--warning)]' : 'bg-[var(--negative)]';
             return (
               <div
                 key={dir}
-                className={`h-8 flex items-center gap-2 px-2.5 rounded-lg border text-[12px] transition-colors duration-150 ${
-                  isActiveOp
+                className={`min-h-8 flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[12px] transition-colors duration-150 ${
+                  isFull
+                    ? 'bg-[var(--warning)]/10 border-[var(--warning)]/50'
+                    : isActiveOp
                     ? 'bg-[var(--bg-raised)] border-[var(--accent)]/50'
                     : 'bg-[var(--bg-page)] border-[var(--border-hairline)]'
                 }`}
               >
-                <div className="w-14 shrink-0 flex items-center gap-2 font-mono">
+                <div className="w-16 shrink-0 flex items-center gap-1.5 font-mono">
                   <span className={`w-2 h-2 rounded-full ${lightDot}`} />
                   <span className="text-[var(--text-primary)]">{dir}</span>
-                  <span className="text-[var(--text-muted)]">{q.length}</span>
+                  <span className={isFull ? 'text-[var(--warning)] font-medium' : 'text-[var(--text-muted)]'}>
+                    {q.length}
+                  </span>
                 </div>
-                <div className="flex items-center gap-1 overflow-x-auto font-mono text-[11px]">
+                <div className="flex flex-wrap items-center gap-1 font-mono text-[11px]">
                   <span className="text-[var(--text-muted)] shrink-0">head →</span>
                   {q.length === 0 ? (
                     <span className="text-[var(--text-muted)]">null</span>
                   ) : (
                     <>
-                      {q.slice(0, 7).map((v) => (
+                      {q.slice(0, 5).map((v) => (
                         <span
                           key={v.id}
                           className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-hairline)] text-[var(--text-primary)] shrink-0"
@@ -277,8 +307,16 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true, pul
                           #{v.id}
                         </span>
                       ))}
-                      {q.length > 7 && <span className="text-[var(--text-muted)]">+{q.length - 7}</span>}
-                      <span className="text-[var(--text-muted)] shrink-0">→ null</span>
+                      {q.length > 5 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 shrink-0">
+                          +{q.length - 5} more
+                        </span>
+                      )}
+                      {isFull && (
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--warning)]/20 text-[var(--warning)] text-[10px] shrink-0">
+                          FULL
+                        </span>
+                      )}
                     </>
                   )}
                 </div>

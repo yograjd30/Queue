@@ -43,8 +43,8 @@ export default function CameraRig({
         }
       }
       if (best) {
-        targetPos.current.set(best.x, 0.8, best.z);
-        desiredCamPos.current.set(best.x + 12, 14, best.z + 16);
+        targetPos.current.set(best.x, 1.0, best.z);
+        desiredCamPos.current.set(best.x + 16, 22, best.z + 22);
         camera.position.lerp(desiredCamPos.current, Math.min(1, delta * 3.5));
         controls.target.lerp(targetPos.current, Math.min(1, delta * 5));
       }
