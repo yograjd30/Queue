@@ -1,0 +1,15 @@
+# Dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# C compiled binaries & object files
+backend/*.exe
+backend/*.o
+backend/test_ds
+backend/sim_cli
+backend/signalsense
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
