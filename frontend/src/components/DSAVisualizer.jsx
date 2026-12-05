@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GitBranch, RotateCw, Layers } from 'lucide-react';
 
-function HeapTreeSVG({ items, lastAffectedIdx, isDark }) {
+function HeapTreeSVG({ items, flashIdx, isDark }) {
   if (!items || items.length === 0) {
     return (
       <div className="h-32 flex items-center justify-center text-[12px] text-[var(--text-muted)] border border-dashed border-[var(--border-hairline)] rounded-xl bg-[var(--bg-page)]">
@@ -46,9 +46,11 @@ function HeapTreeSVG({ items, lastAffectedIdx, isDark }) {
 
       {items.slice(0, maxNodes).map((it, idx) => {
         const { x, y } = getPos(idx);
-        const isAffected = idx === lastAffectedIdx;
+        const isAffected = idx === flashIdx;
         const isRoot = idx === 0;
-        const fill = isRoot
+        const fill = isAffected
+          ? isDark ? '#0c4a6e' : '#bae6fd'
+          : isRoot
           ? isDark ? '#2c1618' : '#fee2e2'
           : isDark ? '#19191b' : '#ffffff';
         const stroke = isAffected
@@ -59,8 +61,15 @@ function HeapTreeSVG({ items, lastAffectedIdx, isDark }) {
         const shortType = it.type === 'ambulance' ? 'AMB' : it.type === 'fire_truck' ? 'FIR' : 'POL';
 
         return (
-          <g key={`n-${it.id}`}>
-            <circle cx={x} cy={y} r="18" fill={fill} stroke={stroke} strokeWidth={isAffected ? 2 : 1.25} />
+          <g key={`n-${it.id}`} style={{ transition: 'transform 200ms ease-out' }}>
+            <circle
+              cx={x}
+              cy={y}
+              r={isAffected ? 20 : 18}
+              fill={fill}
+              stroke={stroke}
+              strokeWidth={isAffected ? 2.5 : 1.25}
+            />
             <text
               x={x}
               y={y - 3}
@@ -89,15 +98,52 @@ function HeapTreeSVG({ items, lastAffectedIdx, isDark }) {
   );
 }
 
-export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
+export default function DSAVisualizer({ state, selectedInter, isDark = true, pulseHeap = false }) {
   const inter = state?.intersections?.[selectedInter];
+  const pq = inter?.emergencyPQ || { items: [], lastOp: 'none', lastAffectedIdx: -1, size: 0 };
+  const ring = inter?.phaseRing || { head: 0, tail: 0, count: 4, capacity: 4, items: [] };
+
+  // Animate sift-up / sift-down swap highlights (200ms per step) and pointer movement
+  const [flashIdx, setFlashIdx] = useState(-1);
+  const [pointerMoved, setPointerMoved] = useState(false);
+  const prevHeapSig = useRef('');
+  const prevRingHead = useRef(ring.head);
+
+  useEffect(() => {
+    const sig = (pq.items || []).map((it) => `${it.id}:${it.effectivePriority}`).join(',');
+    if (sig && sig !== prevHeapSig.current) {
+      prevHeapSig.current = sig;
+      const target = pq.lastAffectedIdx >= 0 ? pq.lastAffectedIdx : 0;
+      const parent = target > 0 ? Math.floor((target - 1) / 2) : -1;
+      setFlashIdx(target);
+      const t1 = setTimeout(() => {
+        if (parent >= 0) setFlashIdx(parent);
+      }, 200);
+      const t2 = setTimeout(() => {
+        setFlashIdx(-1);
+      }, 450);
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    } else if (!sig) {
+      prevHeapSig.current = '';
+    }
+  }, [pq.items, pq.lastAffectedIdx]);
+
+  useEffect(() => {
+    if (ring.head !== prevRingHead.current) {
+      prevRingHead.current = ring.head;
+      setPointerMoved(true);
+      const t = setTimeout(() => setPointerMoved(false), 350);
+      return () => clearTimeout(t);
+    }
+  }, [ring.head]);
+
   if (!inter) return null;
 
-  const pq = inter.emergencyPQ || { items: [], lastOp: 'none', lastAffectedIdx: -1, size: 0 };
-  const ring = inter.phaseRing || { head: 0, tail: 0, count: 4, capacity: 4, items: [] };
-
   return (
-    <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-5 space-y-5">
+    <div className="bg-[var(--bg-card)]/90 backdrop-blur-md border border-[var(--border-hairline)] rounded-2xl p-4 space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2">
           <Layers className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
@@ -113,12 +159,17 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
       <div className="space-y-2">
         <div className="flex items-center justify-between text-[12px]">
           <span className="font-medium text-[var(--text-secondary)] flex items-center gap-2">
-            <RotateCw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <RotateCw
+              className={`w-4 h-4 transition-transform duration-200 ${
+                pointerMoved ? 'text-[var(--accent)] rotate-90' : 'text-[var(--text-muted)]'
+              }`}
+              strokeWidth={1.5}
+            />
             <span>Circular queue · Signal phase ring</span>
           </span>
           <span className="font-mono text-[var(--text-muted)]">
-            head <span className="text-[var(--text-primary)]">{ring.head}</span> · tail{' '}
-            <span className="text-[var(--text-primary)]">{ring.tail}</span> · cap {ring.capacity}
+            head <span className={pointerMoved ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}>{ring.head}</span> · tail{' '}
+            <span className={pointerMoved ? 'text-[var(--accent)]' : 'text-[var(--text-primary)]'}>{ring.tail}</span> · cap {ring.capacity}
           </span>
         </div>
         <div className="grid grid-cols-4 gap-2">
@@ -129,7 +180,7 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
             return (
               <div
                 key={idx}
-                className={`p-2 rounded-lg border font-mono text-[11px] text-center transition-colors duration-150 ${
+                className={`p-2 rounded-lg border font-mono text-[11px] text-center transition-colors duration-200 ${
                   isCurrent
                     ? 'bg-[var(--bg-raised)] border-[var(--accent)] text-[var(--text-primary)]'
                     : 'bg-[var(--bg-page)] border-[var(--border-hairline)] text-[var(--text-muted)]'
@@ -149,7 +200,11 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
       </div>
 
       {/* Binary Min-Heap */}
-      <div className="space-y-2 border-t border-[var(--border-hairline)] pt-4">
+      <div
+        className={`space-y-2 border-t border-[var(--border-hairline)] pt-4 rounded-xl transition-all duration-200 ${
+          pulseHeap ? 'ring-2 ring-[var(--accent)] bg-[var(--accent)]/5 p-2' : ''
+        }`}
+      >
         <div className="flex items-center justify-between text-[12px]">
           <span className="font-medium text-[var(--text-secondary)] flex items-center gap-2">
             <GitBranch className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
@@ -160,16 +215,16 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
           </span>
         </div>
 
-        <HeapTreeSVG items={pq.items} lastAffectedIdx={pq.lastAffectedIdx} isDark={isDark} />
+        <HeapTreeSVG items={pq.items} flashIdx={flashIdx >= 0 ? flashIdx : pq.lastAffectedIdx} isDark={isDark} />
 
         {pq.items && pq.items.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
             {pq.items.map((it, idx) => (
               <div
                 key={it.id}
-                className={`px-2 py-1 rounded-md border text-[11px] font-mono ${
-                  idx === pq.lastAffectedIdx
-                    ? 'bg-[var(--bg-raised)] border-[var(--accent)] text-[var(--text-primary)]'
+                className={`px-2 py-1 rounded-md border text-[11px] font-mono transition-colors duration-200 ${
+                  idx === flashIdx || idx === pq.lastAffectedIdx
+                    ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--text-primary)]'
                     : idx === 0
                     ? 'bg-[var(--bg-raised)] border-[var(--negative)]/50 text-[var(--text-primary)]'
                     : 'bg-[var(--bg-page)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
@@ -197,7 +252,7 @@ export default function DSAVisualizer({ state, selectedInter, isDark = true }) {
             return (
               <div
                 key={dir}
-                className={`h-8 flex items-center gap-2 px-2.5 rounded-lg border text-[12px] ${
+                className={`h-8 flex items-center gap-2 px-2.5 rounded-lg border text-[12px] transition-colors duration-150 ${
                   isActiveOp
                     ? 'bg-[var(--bg-raised)] border-[var(--accent)]/50'
                     : 'bg-[var(--bg-page)] border-[var(--border-hairline)]'

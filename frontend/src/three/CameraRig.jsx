@@ -13,7 +13,7 @@ export default function CameraRig({
   const controlsRef = useRef();
   const { camera } = useThree();
   const targetPos = useRef(new THREE.Vector3(0, 0, 0));
-  const desiredCamPos = useRef(new THREE.Vector3(0, 42, 48));
+  const desiredCamPos = useRef(new THREE.Vector3(28, 16, 34));
 
   // Reset camera when switching to top-down or orbit explicitly
   useEffect(() => {
@@ -25,7 +25,7 @@ export default function CameraRig({
       desiredCamPos.current.set(centerX, 72, centerZ + 0.01);
       targetPos.current.set(centerX, 0, centerZ);
     } else if (mode === 'orbit') {
-      desiredCamPos.current.set(centerX + 26, 36, centerZ + 44);
+      desiredCamPos.current.set(centerX + 28, 16, centerZ + 34);
       targetPos.current.set(centerX, 0, centerZ);
     }
   }, [mode, numIntersections]);

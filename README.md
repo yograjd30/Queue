@@ -112,25 +112,36 @@ Open `http://localhost:5173` in your browser.
 ## Screenshots
 
 > Add screenshots of the running control center here:
-- `![Live Control & DSA Visualizer](docs/screenshot-live.png)`
-- `![Fixed vs Smart Comparison](docs/screenshot-compare.png)`
+- `![3D WebGL Control Center](docs/screenshot-3d-live.png)`
+- `![Monsoon Night Emergency Corridor](docs/screenshot-3d-monsoon.png)`
+- `![Fixed vs Smart Benchmark](docs/screenshot-compare.png)`
+
+---
+
+## Keyboard Shortcuts
+
+- `Space` — Start / Pause simulation
+- `1` / `2` / `3` / `4` — Switch 3D camera (`Orbit`, `Top-down`, `Follow`, `Tour`)
+- `E` — Spawn an Ambulance (`P0`) on the selected junction's West lane
+- `ESC` — Skip / Stop Judge Demo Mode
 
 ---
 
 ## Hackathon Demo Script (2–3 Minutes)
 
-1. **Show the Live Canvas & Controls**:
-   - Point out 2 active intersections (`J1`, `J2`) running in **Smart Priority** mode.
-   - Click **J1** on the canvas to focus it in the **Live Data Structure Inspector** on the right.
+You can click the **Run Judge Demo** button in the top bar for an automated 90-second walkthrough (with on-screen captions, skippable via `ESC`), or walk through manually:
+
+1. **Show the Hero 3D WebGL Scene & Live KPIs**:
+   - Point out the live KPI strip (`Avg wait`, `Throughput`, `Active emergencies`, `Preemptions`, `Emergency response`) and the 3D junctions (`J1`, `J2`) with varied towers, parks, bus stops, and street lamps.
+   - Click **J1** in 3D to focus it in the collapsible **Data Structure Inspector** on the right.
 2. **Demonstrate the 3 Data Structures Live**:
    - Point out the **Circular Queue** (`head` and `tail` pointers rotating across `NS_GREEN -> NS_YELLOW -> EW_GREEN -> EW_YELLOW`).
    - Point out the **FIFO Linked-List Queues** (`N`, `E`, `S`, `W`) growing/draining as lights change.
-   - Select **West Lane** and click **Police**, then **Fire Truck**, then **Ambulance** in quick succession:
+   - Select **West Lane** and click **Police**, then **Fire Truck**, then **Ambulance** (or press `E`):
      - Watch the **Binary Min-Heap** tree & array reorder in real time so `Ambulance (P0)` rises to index `[0]` ahead of `Fire Truck (P1)` and `Police (P2)`.
-     - Watch J1 safely transition `Yellow -> All-Red -> Green` (never conflicting greens!) and highlight the **Green Corridor** to J2.
-3. **Demonstrate Scenarios & Starvation Aging**:
-   - Click **Rush Hour** to load heavy queues and show adaptive green extension + aging boosts in the **Event Log Ring Buffer**.
+     - Watch the top **Emergency Alert Banner** appear, J1 pulse with an animated **Green Corridor** chevron strip, and the camera switch to **Follow** mode.
+3. **Demonstrate Seasons & Scenarios**:
+   - Switch the weather dropdown to **Monsoon** to show animated 3D rain and wet reflective asphalt, or click **Rush Hour** to trigger adaptive green extension and aging boosts.
 4. **Show Quantitative Impact**:
-   - Switch to the **Fixed vs Smart** tab and click **Run Deterministic Benchmark** to show the percentage improvement in Emergency Response Time and Throughput with the exact same RNG seed.
-   - Switch to **Metrics & Charts** to show the 60-tick rolling window and export a CSV/JSON report.
-   - Switch to **Big-O Complexity** to wrap up the DSA justification.
+   - Switch to **Fixed vs Smart** and click **Run benchmark** to show the animated hero reduction in Emergency Response Time and Throughput with the exact same RNG seed.
+   - Switch to **Metrics** to export a CSV/JSON run report, and **Big-O analysis** to wrap up the DSA justification.

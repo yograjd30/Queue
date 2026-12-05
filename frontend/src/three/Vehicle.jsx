@@ -159,7 +159,8 @@ export default function EmergencyVehicle({ data, vehiclesRef, isNight }) {
   const redBarRef = useRef();
   const blueBarRef = useRef();
   const pointRef = useRef();
-  const glbScene = useOptionalGLB(data.type);
+  const targetLen = data.type === 'fire_truck' ? 3.2 : data.type === 'ambulance' ? 2.65 : 2.3;
+  const glbScene = useOptionalGLB(data.type, targetLen);
 
   const clonedGlb = useMemo(() => (glbScene ? glbScene.clone() : null), [glbScene]);
 

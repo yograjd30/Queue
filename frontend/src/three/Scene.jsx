@@ -1,9 +1,9 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { useProgress } from '@react-three/drei';
-import { EffectComposer, Bloom, Vignette, SMAA } from '@react-three/postprocessing';
+import { EffectComposer, Bloom, Vignette, SMAA, DepthOfField } from '@react-three/postprocessing';
 import * as THREE from 'three';
-import { Camera, Moon, Sun, Volume2, VolumeX, Gauge, CloudRain } from 'lucide-react';
+import { Settings, Sun, Moon, Volume2, VolumeX, Gauge, Sparkles } from 'lucide-react';
 
 import Environment from './Environment';
 import Junction from './Junction';
@@ -16,9 +16,19 @@ function LoadingOverlay() {
   const { active, progress } = useProgress();
   if (!active) return null;
   return (
-    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#141415]/90 backdrop-blur-sm">
-      <div className="text-[13px] font-mono text-[#ededed] mb-2">Loading 3D scene · {Math.round(progress)}%</div>
-      <div className="w-48 h-1.5 bg-[#232325] rounded-full overflow-hidden">
+    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-[#141415]/95 backdrop-blur-sm">
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-8 h-8 rounded-lg bg-[#19191b] border border-white/10 flex flex-col items-center justify-center gap-[3px] py-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#e5484d]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#eab308]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-[#4cc38a]" />
+        </div>
+        <span className="text-[18px] font-medium tracking-tight text-[#ededed]">SignalSense</span>
+      </div>
+      <div className="text-[12px] font-mono text-[#a1a1a6] mb-2">
+        Loading 3D control center · {Math.round(progress)}%
+      </div>
+      <div className="w-52 h-1.5 bg-[#232325] rounded-full overflow-hidden">
         <div className="h-full bg-[#38bdf8] transition-all duration-150" style={{ width: `${progress}%` }} />
       </div>
     </div>
@@ -50,13 +60,13 @@ function FpsMonitor({ onFpsUpdate, onLowFps }) {
   return null;
 }
 
-function Minimap({ intersections, selectedInter, onSelectInter }) {
+function Minimap({ intersections, selectedInter, onSelectInter, hudClass }) {
   return (
-    <div className="grid grid-cols-2 gap-1 p-1.5 rounded-lg bg-black/55 backdrop-blur-md border border-white/10">
+    <div className={`grid grid-cols-2 gap-1 p-1 rounded-lg border backdrop-blur-md ${hudClass}`}>
       {[0, 1, 2, 3].map((idx) => {
         const inter = intersections[idx];
         if (!inter) {
-          return <div key={idx} className="w-6 h-6 rounded bg-white/5 opacity-30" />;
+          return <div key={idx} className="w-5 h-5 rounded bg-current opacity-10" />;
         }
         const active = idx === selectedInter;
         const preempt = inter.preemptActive;
@@ -64,12 +74,12 @@ function Minimap({ intersections, selectedInter, onSelectInter }) {
           <button
             key={idx}
             onClick={() => onSelectInter(idx)}
-            className={`w-6 h-6 rounded text-[9px] font-mono flex items-center justify-center border transition-colors ${
+            className={`w-5 h-5 rounded text-[9px] font-mono flex items-center justify-center border transition-colors duration-150 ${
               preempt
-                ? 'bg-red-500/80 border-red-300 text-white'
+                ? 'bg-red-500 text-white border-red-400'
                 : active
-                ? 'bg-sky-500/80 border-sky-300 text-white'
-                : 'bg-zinc-800/80 border-white/15 text-zinc-300 hover:bg-zinc-700'
+                ? 'bg-sky-500 text-white border-sky-400'
+                : 'bg-black/20 border-current/15 opacity-80 hover:opacity-100'
             }`}
             title={`Junction ${idx + 1}`}
           >
@@ -81,14 +91,28 @@ function Minimap({ intersections, selectedInter, onSelectInter }) {
   );
 }
 
-export default function Scene3D({ state, selectedInter, onSelectInter, isDark }) {
-  const [cameraMode, setCameraMode] = useState('orbit');
+export default function Scene3D({
+  state,
+  selectedInter,
+  onSelectInter,
+  isDark,
+  muted,
+  onToggleMute,
+  cameraMode: controlledCameraMode,
+  onCameraModeChange,
+}) {
+  const [internalCameraMode, setInternalCameraMode] = useState('orbit');
+  const cameraMode = controlledCameraMode ?? internalCameraMode;
+  const setCameraMode = (m) => {
+    setInternalCameraMode(m);
+    onCameraModeChange?.(m);
+  };
   const [isNight, setIsNight] = useState(isDark);
   const [season, setSeason] = useState('clear');
-  const [muted, setMuted] = useState(true);
   const [showFps, setShowFps] = useState(false);
   const [fps, setFps] = useState(60);
   const [highQuality, setHighQuality] = useState(true);
+  const [gearOpen, setGearOpen] = useState(false);
 
   useEffect(() => {
     setIsNight(isDark);
@@ -102,188 +126,221 @@ export default function Scene3D({ state, selectedInter, onSelectInter, isDark })
 
   useSirenAudio(hasActiveEmergency, muted);
 
-  return (
-    <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-2">
-      <div className="relative w-full h-[440px] lg:h-[500px] rounded-xl overflow-hidden bg-[#0f0f10]">
-        <LoadingOverlay />
+  // Theme-adaptive glass HUD surface
+  const hudClass = isDark
+    ? 'bg-zinc-950/75 border-white/10 text-zinc-100'
+    : 'bg-white/80 border-black/10 text-zinc-900';
 
-        <Canvas
-          shadows={highQuality}
-          dpr={[1, 1.5]}
-          camera={{ position: [26, 36, 36], fov: 45, near: 0.5, far: 250 }}
-          gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.0 }}
-        >
-          <Suspense fallback={null}>
-            <Environment
-              numIntersections={intersections.length}
+  return (
+    <div
+      className={`relative w-full h-[65vh] min-h-[460px] rounded-2xl overflow-hidden border transition-colors duration-150 ${
+        isDark
+          ? 'border-white/[0.08] bg-[#0f0f10] shadow-[0_0_40px_-15px_rgba(56,189,248,0.18)]'
+          : 'border-black/10 bg-[#e4e4e7] shadow-sm'
+      }`}
+    >
+      <LoadingOverlay />
+
+      <Canvas
+        shadows={highQuality}
+        dpr={[1, 1.5]}
+        camera={{ position: [28, 16, 34], fov: 45, near: 0.5, far: 250 }}
+        gl={{
+          antialias: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: isNight ? 1.15 : 0.98,
+        }}
+      >
+        <Suspense fallback={null}>
+          <Environment
+            numIntersections={intersections.length}
+            isNight={isNight}
+            season={season}
+            shadows={highQuality}
+          />
+
+          {intersections.map((inter) => (
+            <Junction
+              key={inter.id}
+              inter={inter}
+              position={[JUNCTION_CENTERS[inter.id][0], 0, JUNCTION_CENTERS[inter.id][1]]}
+              isSelected={inter.id === selectedInter}
+              onSelect={onSelectInter}
+              blocked={state?.blocked}
               isNight={isNight}
               season={season}
-              shadows={highQuality}
             />
+          ))}
 
-            {intersections.map((inter) => (
-              <Junction
-                key={inter.id}
-                inter={inter}
-                position={[JUNCTION_CENTERS[inter.id][0], 0, JUNCTION_CENTERS[inter.id][1]]}
-                isSelected={inter.id === selectedInter}
-                onSelect={onSelectInter}
-                blocked={state?.blocked}
-                isNight={isNight}
-                season={season}
+          <Vehicles state={state} vehiclesRef={vehiclesRef} isNight={isNight} />
+
+          <CameraRig
+            mode={cameraMode}
+            selectedInter={selectedInter}
+            numIntersections={intersections.length}
+            vehiclesRef={vehiclesRef}
+          />
+
+          <FpsMonitor
+            onFpsUpdate={setFps}
+            onLowFps={() => setHighQuality(false)}
+          />
+
+          {highQuality && (
+            <EffectComposer multisampling={0}>
+              <Bloom
+                intensity={isNight ? 0.55 : 0.25}
+                luminanceThreshold={0.9}
+                luminanceSmoothing={0.2}
+                mipmapBlur
               />
-            ))}
+              {cameraMode === 'tour' && (
+                <DepthOfField focusDistance={0.02} focalLength={0.04} bokehScale={1.8} />
+              )}
+              <Vignette eskil={false} offset={0.25} darkness={0.4} />
+              <SMAA />
+            </EffectComposer>
+          )}
+        </Suspense>
+      </Canvas>
 
-            <Vehicles state={state} vehiclesRef={vehiclesRef} isNight={isNight} />
+      {/* Top-Left HUD: Telemetry */}
+      <div
+        className={`absolute top-4 left-4 z-10 flex items-center gap-2 px-3 py-1.5 rounded-lg border backdrop-blur-md text-[12px] font-mono tabular-nums ${hudClass}`}
+      >
+        <span>t={state?.tick ?? 0}</span>
+        <span className="opacity-40">·</span>
+        <span>{state?.config?.speed?.toFixed(2) ?? '1.00'}x</span>
+        <span className="opacity-40">·</span>
+        <span className="capitalize">{state?.config?.mode ?? 'smart'}</span>
+        {showFps && (
+          <>
+            <span className="opacity-40">·</span>
+            <span className={fps < 30 ? 'text-amber-500' : 'text-emerald-500'}>
+              {fps} fps
+            </span>
+          </>
+        )}
+        {!highQuality && (
+          <>
+            <span className="opacity-40">·</span>
+            <span
+              className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30 text-[10px]"
+              title="Auto-enabled when FPS drops below 30 (shadows & post-processing paused)"
+            >
+              Eco mode
+            </span>
+          </>
+        )}
+      </div>
 
-            <CameraRig
-              mode={cameraMode}
-              selectedInter={selectedInter}
-              numIntersections={intersections.length}
-              vehiclesRef={vehiclesRef}
-            />
+      {/* Top-Right HUD: Weather Dropdown, Gear Popover & Small Minimap */}
+      <div className="absolute top-4 right-4 z-10 flex items-start gap-2">
+        <select
+          value={season}
+          onChange={(e) => setSeason(e.target.value)}
+          aria-label="Weather and season"
+          className={`h-8 px-2.5 rounded-lg border backdrop-blur-md text-[12px] font-medium outline-none cursor-pointer transition-colors duration-150 ${hudClass}`}
+        >
+          <option value="clear">Clear</option>
+          <option value="monsoon">Monsoon</option>
+          <option value="autumn">Autumn</option>
+          <option value="winter">Winter</option>
+          <option value="summer">Summer</option>
+        </select>
 
-            <FpsMonitor
-              onFpsUpdate={setFps}
-              onLowFps={() => setHighQuality(false)}
-            />
+        {/* Gear Popover */}
+        <div className="relative">
+          <button
+            onClick={() => setGearOpen((v) => !v)}
+            className={`w-8 h-8 rounded-lg border backdrop-blur-md flex items-center justify-center transition-colors duration-150 ${hudClass}`}
+            title="3D scene settings"
+          >
+            <Settings className="w-4 h-4" strokeWidth={1.5} />
+          </button>
 
-            {highQuality && (
-              <EffectComposer multisampling={0}>
-                <Bloom
-                  intensity={isNight ? 0.55 : 0.25}
-                  luminanceThreshold={0.9}
-                  luminanceSmoothing={0.2}
-                  mipmapBlur
-                />
-                <Vignette eskil={false} offset={0.25} darkness={0.4} />
-                <SMAA />
-              </EffectComposer>
-            )}
-          </Suspense>
-        </Canvas>
+          {gearOpen && (
+            <div
+              className={`absolute right-0 mt-2 w-48 rounded-xl border backdrop-blur-md p-2 space-y-1 shadow-lg text-[12px] ${hudClass}`}
+            >
+              <button
+                onClick={() => setIsNight((v) => !v)}
+                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-black/10 dark:hover:bg-white/10 transition-colors duration-150"
+              >
+                <span className="flex items-center gap-2">
+                  {isNight ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                  Lighting
+                </span>
+                <span className="font-mono opacity-75">{isNight ? 'Night' : 'Day'}</span>
+              </button>
 
-        {/* Top-Left HUD: Telemetry */}
-        <div className="absolute top-3 left-3 z-10 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/55 backdrop-blur-md border border-white/10 text-[11px] font-mono text-zinc-200">
-          <span>t={state?.tick ?? 0}</span>
-          <span className="text-zinc-500">·</span>
-          <span>{state?.config?.speed?.toFixed(2) ?? '1.00'}x</span>
-          <span className="text-zinc-500">·</span>
-          <span className="capitalize">{state?.config?.mode ?? 'smart'}</span>
-          {showFps && (
-            <>
-              <span className="text-zinc-500">·</span>
-              <span className={fps < 30 ? 'text-amber-400' : 'text-emerald-400'}>
-                {fps} fps {!highQuality ? '(eco)' : ''}
-              </span>
-            </>
+              <button
+                onClick={onToggleMute}
+                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-black/10 dark:hover:bg-white/10 transition-colors duration-150"
+              >
+                <span className="flex items-center gap-2">
+                  {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5 text-red-500" />}
+                  Siren audio
+                </span>
+                <span className="font-mono opacity-75">{muted ? 'Muted' : 'On'}</span>
+              </button>
+
+              <button
+                onClick={() => setShowFps((v) => !v)}
+                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-black/10 dark:hover:bg-white/10 transition-colors duration-150"
+              >
+                <span className="flex items-center gap-2">
+                  <Gauge className="w-3.5 h-3.5" />
+                  FPS counter
+                </span>
+                <span className="font-mono opacity-75">{showFps ? 'On' : 'Off'}</span>
+              </button>
+
+              <button
+                onClick={() => setHighQuality((v) => !v)}
+                className="w-full h-8 px-2.5 rounded-lg flex items-center justify-between hover:bg-black/10 dark:hover:bg-white/10 transition-colors duration-150"
+              >
+                <span className="flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Quality
+                </span>
+                <span className="font-mono opacity-75">{highQuality ? 'High' : 'Eco'}</span>
+              </button>
+            </div>
           )}
         </div>
 
-        {/* Top-Right HUD: Minimap & Quick Toggles */}
-        <div className="absolute top-3 right-3 z-10 flex items-start gap-2">
-          <div className="flex items-center gap-1 p-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/10">
-            <button
-              onClick={() => setIsNight((v) => !v)}
-              className="w-7 h-7 rounded flex items-center justify-center text-zinc-200 hover:bg-white/10 transition-colors"
-              title={isNight ? 'Switch to day lighting' : 'Switch to night lighting'}
-            >
-              {isNight ? <Sun className="w-4 h-4" strokeWidth={1.5} /> : <Moon className="w-4 h-4" strokeWidth={1.5} />}
-            </button>
-            <button
-              onClick={() => setMuted((v) => !v)}
-              className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
-                !muted ? 'text-red-400 bg-red-500/15' : 'text-zinc-300 hover:bg-white/10'
-              }`}
-              title={muted ? 'Enable emergency siren audio' : 'Mute siren audio'}
-            >
-              {muted ? <VolumeX className="w-4 h-4" strokeWidth={1.5} /> : <Volume2 className="w-4 h-4" strokeWidth={1.5} />}
-            </button>
-            <button
-              onClick={() => setShowFps((v) => !v)}
-              className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
-                showFps ? 'text-sky-400 bg-sky-500/15' : 'text-zinc-300 hover:bg-white/10'
-              }`}
-              title="Toggle FPS monitor"
-            >
-              <Gauge className="w-4 h-4" strokeWidth={1.5} />
-            </button>
-          </div>
-          <Minimap
-            intersections={intersections}
-            selectedInter={selectedInter}
-            onSelectInter={onSelectInter}
-          />
-        </div>
-
-        {/* Bottom-Left HUD: Camera Mode & Season Switcher */}
-        <div className="absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-          <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/10 text-[11px]">
-            <Camera className="w-3.5 h-3.5 text-zinc-400 ml-1.5 mr-1" strokeWidth={1.5} />
-            {[
-              { id: 'orbit', label: 'Orbit' },
-              { id: 'top', label: 'Top-down' },
-              { id: 'follow', label: 'Follow emergency' },
-              { id: 'tour', label: 'Auto-tour' },
-            ].map((m) => (
-              <button
-                key={m.id}
-                onClick={() => setCameraMode(m.id)}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  cameraMode === m.id
-                    ? 'bg-sky-500 text-zinc-950'
-                    : 'text-zinc-300 hover:bg-white/10'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/10 text-[11px]">
-            <CloudRain className="w-3.5 h-3.5 text-sky-400 ml-1.5 mr-1" strokeWidth={1.5} />
-            {[
-              { id: 'clear', label: 'Clear' },
-              { id: 'monsoon', label: 'Monsoon' },
-              { id: 'autumn', label: 'Autumn' },
-              { id: 'winter', label: 'Winter' },
-              { id: 'summer', label: 'Summer' },
-            ].map((s) => (
-              <button
-                key={s.id}
-                onClick={() => setSeason(s.id)}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  season === s.id
-                    ? 'bg-emerald-500 text-zinc-950'
-                    : 'text-zinc-300 hover:bg-white/10'
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <Minimap
+          intersections={intersections}
+          selectedInter={selectedInter}
+          onSelectInter={onSelectInter}
+          hudClass={hudClass}
+        />
       </div>
 
-      {/* Footer Legend */}
-      <div className="px-2 pt-2 pb-1 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[var(--text-muted)]">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#64748b] inline-block" /> Regular
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#f4f4f5] border border-[#dc2626] inline-block" /> Ambulance (P0)
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#dc2626] inline-block" /> Fire truck (P1)
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#2563eb] inline-block" /> Police (P2)
-          </span>
-        </div>
-        <span>Drag to orbit · scroll to zoom · click junction to inspect</span>
+      {/* Bottom-Left HUD: Single Segmented Camera Control */}
+      <div
+        className={`absolute bottom-4 left-4 z-10 flex items-center gap-1 p-1 rounded-lg border backdrop-blur-md text-[12px] ${hudClass}`}
+      >
+        {[
+          { id: 'orbit', label: 'Orbit' },
+          { id: 'top', label: 'Top-down' },
+          { id: 'follow', label: 'Follow' },
+          { id: 'tour', label: 'Tour' },
+        ].map((m) => (
+          <button
+            key={m.id}
+            onClick={() => setCameraMode(m.id)}
+            className={`px-2.5 py-1 rounded-md font-medium transition-colors duration-150 ${
+              cameraMode === m.id
+                ? 'bg-sky-500 text-white'
+                : 'opacity-75 hover:opacity-100'
+            }`}
+          >
+            {m.label}
+          </button>
+        ))}
       </div>
     </div>
   );
 }
-

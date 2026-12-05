@@ -227,7 +227,7 @@ export default function TrafficCanvas({ state, selectedInter, onSelectInter, isD
 
   return (
     <div className="bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-2xl p-2">
-      <div className="relative w-full h-[420px] lg:h-[480px] rounded-xl overflow-hidden bg-[var(--bg-page)]">
+      <div className="relative w-full h-[65vh] min-h-[460px] rounded-xl overflow-hidden bg-[var(--bg-page)]">
         <canvas
           ref={canvasRef}
           onClick={handleClick}
