@@ -13,7 +13,7 @@ DS_SRCS = src/queue.c src/circular_queue.c src/priority_queue.c
 SIM_SRCS = $(DS_SRCS) src/intersection.c src/simulation.c
 SRV_SRCS = $(SIM_SRCS) src/json_out.c src/server.c
 
-.PHONY: all test server clean
+.PHONY: all test test-san server clean
 
 all: test server
 
@@ -29,8 +29,9 @@ mongoose.o: vendor/mongoose.c vendor/mongoose.h
 signalsense$(EXE_EXT): $(SRV_SRCS) mongoose.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-test: test_ds$(EXE_EXT)
+test: test_ds$(EXE_EXT) sim_cli$(EXE_EXT)
 	./test_ds$(EXE_EXT)
+	./sim_cli$(EXE_EXT)
 
 test-san:
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -g -o test_ds_san$(EXE_EXT) tests/test_ds.c $(DS_SRCS)
@@ -41,4 +42,4 @@ test-san:
 server: signalsense$(EXE_EXT)
 
 clean:
-	rm -f test_ds test_ds.exe signalsense signalsense.exe sim_cli sim_cli.exe mongoose.o
+	rm -f test_ds test_ds.exe signalsense signalsense.exe sim_cli sim_cli.exe test_ds_san test_ds_san.exe sim_cli_san sim_cli_san.exe mongoose.o
