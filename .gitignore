@@ -13,3 +13,6 @@ backend/signalsense
 .DS_Store
 Thumbs.db
 .vscode/
+
+backend/test_ds_san
+backend/sim_cli_san

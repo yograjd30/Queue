@@ -1,13 +1,13 @@
 # SignalSense — Real-Time Traffic Signal & Emergency Vehicle Simulator
 
-A smart-city traffic control and emergency vehicle preemption simulator built for a **Data Structures & Algorithms (DSA) Hackathon**.
+SignalSense is a seeded traffic simulation that compares fixed-cycle signals with an emergency-aware controller. It was built for a **Data Structures & Algorithms (DSA) Hackathon** to make FIFO queues, circular buffers and priority heaps visible while the controller runs. This is a software model, not a deployment on real traffic infrastructure.
 
 - **Simulation Engine & HTTP Server**: Written from scratch in **C11** (`gcc -std=c11 -Wall -Wextra`, zero external DS libraries, Mongoose embedded HTTP server).
 - **Data Structures Implemented From Scratch**:
   1. **Linked-List FIFO Queue** (`queue.c/.h`) — per-lane waiting regular vehicles.
   2. **Fixed-Size Circular Queue** (`circular_queue.c/.h`) — 4-phase signal ring, 200-event log ring buffer, and 60-tick rolling metrics window.
   3. **Binary Min-Heap Priority Queue** (`priority_queue.c/.h`) — emergency vehicle approach queue ordered by `(priority, ETA, arrival_tick)` with starvation-preventing aging.
-- **Control Center UI**: **React + Vite + Tailwind CSS + HTML5 Canvas + Recharts**.
+- **Control Center UI**: **React + Vite + Tailwind CSS + Three.js / React Three Fiber + Recharts**.
 
 ---
 
@@ -16,7 +16,7 @@ A smart-city traffic control and emergency vehicle preemption simulator built fo
 ```
 +-------------------------------------------------------------------+
 |                     Frontend (React + Vite)                       |
-|  - HTML5 Canvas (1-4 Intersections, Cars, Sirens, Green Corridor) |
+|  - 3D WebGL (1-4 Intersections, Cars, Sirens, Green Corridor) |
 |  - Live DSA Visualizer (FIFO Linked List, Circular Ring, Min-Heap)|
 |  - Metrics & Recharts | Fixed vs Smart Compare | Big-O Tab        |
 +---------------------------------+---------------------------------+
@@ -72,7 +72,7 @@ backend\signalsense.exe
 
 :: 3. In another terminal, start the React frontend
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -87,7 +87,7 @@ make all
 
 # 3. In another terminal, start the React frontend
 cd ../frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -109,12 +109,32 @@ Open `http://localhost:5173` in your browser.
 
 ---
 
-## Screenshots
+## Reproducible verification
 
-> Add screenshots of the running control center here:
-- `![3D WebGL Control Center](docs/screenshot-3d-live.png)`
-- `![Monsoon Night Emergency Corridor](docs/screenshot-3d-monsoon.png)`
-- `![Fixed vs Smart Benchmark](docs/screenshot-compare.png)`
+Run from the repository root on a system with GCC and Make:
+
+```bash
+make -C backend test
+make -C backend sim_cli
+./backend/sim_cli
+# Optional sanitizer verification on a compatible GCC toolchain
+make -C backend test-san
+cd frontend
+npm ci
+npm run build
+```
+
+Measured simulation results (the checked-in CLI benchmark, seed 12345, two intersections, arrival rate 3.0, 300 ticks):
+
+| Metric | Fixed timer | Smart priority |
+|---|---:|---:|
+| Average wait | 8.88 s | 6.95 s |
+| Average emergency response | 11.30 s | 6.10 s |
+| Vehicles cleared | 157 | 141 |
+
+In this particular simulation, smart priority reduced average emergency response by about 46% and average wait by about 22%, while clearing about 10% fewer vehicles. This illustrates the emergency-priority trade-off, not a real-world performance guarantee.
+
+The CLI also passed a 3,000-tick stress test of heap ordering and strict emergency priorities (140 emergencies cleared). The separate unit suite covers the FIFO, circular queue and priority queue.
 
 ---
 
@@ -143,5 +163,5 @@ You can click the **Run Judge Demo** button in the top bar for an automated 90-s
 3. **Demonstrate Seasons & Scenarios**:
    - Switch the weather dropdown to **Monsoon** to show animated 3D rain and wet reflective asphalt, or click **Rush Hour** to trigger adaptive green extension and aging boosts.
 4. **Show Quantitative Impact**:
-   - Switch to **Fixed vs Smart** and click **Run benchmark** to show the animated hero reduction in Emergency Response Time and Throughput with the exact same RNG seed.
+   - Switch to **Fixed vs Smart** and click **Run benchmark** to compare emergency response time, average wait and clearance counts with the exact same RNG seed. Discuss any trade-off.
    - Switch to **Metrics** to export a CSV/JSON run report, and **Big-O analysis** to wrap up the DSA justification.
